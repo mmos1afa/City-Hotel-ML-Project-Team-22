@@ -1,6 +1,8 @@
 import sys
 from pathlib import Path
 from joblib import dump
+import json
+import pandas as pd
 
 CURRENT_DIR = Path(__file__).resolve().parent
 if str(CURRENT_DIR) not in sys.path:
@@ -13,6 +15,9 @@ from sklearn.model_selection import (
 
 from models import build_regression_pipeline, get_regression_models
 from workflow import get_model_artifact_path, load_training_data
+RESULTS_PATH = (
+    CURRENT_DIR.parent / "reports" / "regression" / "baseline_cv_results.csv"
+)
 
 cross_validation = KFold(n_splits=5, shuffle=True, random_state=42)
 scoring = {
@@ -25,6 +30,7 @@ scoring = {
 def main():
     X_train, y_train = load_training_data()
     models = get_regression_models()
+    results = []
     for model_name, model in models.items():
         pipeline = build_regression_pipeline(
             X_train,
@@ -61,13 +67,34 @@ def main():
                 f"{metric}: {scores.mean():.{digits}f} "
                 f"± {scores.std():.{digits}f}"
             )
+        fit_times = cv_results["fit_time"]
+        print(f"Fit time per fold: {fit_times.mean():.2f} s")
 
+        row = {
+            "model": model_name,
+            "stage": "baseline",
+            "data_version": "before duplicate fix",
+            "preprocessing": (
+                "numeric: median + StandardScaler; "
+                "categorical: most frequent + OneHotEncoder"
+            ),
+            "features": ", ".join(X_train.columns),
+            "hyperparameters": json.dumps(model.get_params(), default=str),
+            "fit_time_mean_s": fit_times.mean(),
+            "fit_time_std_s": fit_times.std(),
+        }
+        for metric, scores in fold_scores.items():
+            row[f"cv_{metric}_mean"] = scores.mean()
+            row[f"cv_{metric}_std"] = scores.std()
+        results.append(row)
         pipeline.fit(X_train, y_train)
         artifact_path = get_model_artifact_path("baseline", model_name)
         artifact_path.parent.mkdir(parents=True, exist_ok=True)
         dump(pipeline, artifact_path)
         print(f"Saved baseline model to: {artifact_path}")
-
+    RESULTS_PATH.parent.mkdir(parents=True, exist_ok=True)
+    pd.DataFrame(results).to_csv(RESULTS_PATH, index=False)
+    print(f"\nSaved CV results to: {RESULTS_PATH}")
 
 if __name__ == "__main__":
     main()
