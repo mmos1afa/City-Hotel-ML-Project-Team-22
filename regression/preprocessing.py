@@ -16,7 +16,7 @@ LEAKAGE_COLUMNS = [
 ]
 
 
-def prepare_regression_data(df):
+def prepare_regression_data(df, excluded_columns=None):
 
     df = df.loc[df["ADR"] != 0].copy()
 
@@ -27,13 +27,18 @@ def prepare_regression_data(df):
     y = df["ADR"]
 
     # Keep only allowed input features
-    X = df.drop(columns=LEAKAGE_COLUMNS + ["ADR"])
+    excluded_columns = excluded_columns or []
+    X = df.drop(columns=LEAKAGE_COLUMNS + ["ADR"] + excluded_columns)
 
     # Combine features and target for saving
     regression_df = X.copy()
     regression_df["ADR"] = y
 
     return regression_df
+
+
+def filter_no_duplicates_dataset(df):
+    return df.loc[(df["ADR"] > 10) & (df["Adults"] != 0)].copy()
 
 
 if __name__ == "__main__":
@@ -44,21 +49,23 @@ if __name__ == "__main__":
     datasets = [
         (
             "H2_cleaned2.csv",
-            "H2_regression_with_duplicates.csv"
+            "H2_regression_with_duplicates.csv",
+            []
         ),
         (
             "H2_cleaned3.csv",
-            "H2_regression_without_duplicates.csv"
+            "H2_regression_without_duplicates.csv",
+            ["TotalGuests"]
         )
     ]
 
-    for input_name, output_name in datasets:
+    for input_name, output_name, excluded_columns in datasets:
 
         # Load cleaned dataset
         df = pd.read_csv(data_dir / input_name)
 
         # Prepare regression dataset
-        regression_df = prepare_regression_data(df)
+        regression_df = prepare_regression_data(df, excluded_columns)
 
         # Save to a separate CSV
         output_path = data_dir / output_name
@@ -71,7 +78,20 @@ if __name__ == "__main__":
               (regression_df["TotalNights"] == 0).sum())
 
         print("New features:",
-              ["TotalNights", "TotalGuests", "IsFamilyBooking"])
+              [feature for feature in
+               ["TotalNights", "TotalGuests", "IsFamilyBooking"]
+               if feature not in excluded_columns])
 
     
         print("Saved successfully to:", output_path)
+
+    # Requested filter: apply only to H2_regression_without_duplicates.csv.
+    no_duplicates_path = data_dir / "H2_regression_without_duplicates.csv"
+    no_duplicates_df = pd.read_csv(no_duplicates_path)
+    filtered_df = filter_no_duplicates_dataset(no_duplicates_df)
+    filtered_df.to_csv(no_duplicates_path, index=False)
+
+    print("\n===== Requested no-duplicates filters =====")
+    print("Removed rows:", len(no_duplicates_df) - len(filtered_df))
+    print("Rows remaining:", len(filtered_df))
+    print("Saved filtered dataset to:", no_duplicates_path)

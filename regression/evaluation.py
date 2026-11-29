@@ -30,7 +30,7 @@ def evaluate_regression_model(model, X_val, y_val, model_name="Baseline Model"):
     print(f"\n===== {model_name} Evaluation Results =====")
     print(f"MAE  : {metrics['MAE']}")
     print(f"RMSE : {metrics['RMSE']}")
-    print(f"R²   : {metrics['R2']}")
+    print(f"R2   : {metrics['R2']}")
     
     return metrics
 

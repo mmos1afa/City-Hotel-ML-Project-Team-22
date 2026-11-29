@@ -9,6 +9,7 @@ def create_regression_features(df):
     )
 
     # Total number of guests
+    # remove TotalGuests from the regression dataset to avoid mesh shart ytl3 result helwa 2 adults not equal 1 adult + 1 child
     df["TotalGuests"] = (
         df["Adults"]
         + df["Children"]

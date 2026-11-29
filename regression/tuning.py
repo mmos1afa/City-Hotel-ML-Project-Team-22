@@ -1,3 +1,4 @@
+import json
 import sys
 from pathlib import Path
 from joblib import dump
@@ -15,7 +16,7 @@ from models import (
     get_regression_models,
     suggest_regression_parameters,
 )
-from workflow import get_model_artifact_path, load_training_data
+from workflow import ARTIFACT_DIR, get_model_artifact_path, load_training_data
 
 N_TRIALS = 10
 CROSS_VALIDATION = KFold(n_splits=5, shuffle=True, random_state=42)
@@ -23,8 +24,13 @@ CROSS_VALIDATION = KFold(n_splits=5, shuffle=True, random_state=42)
 
 def main():
     X_train, y_train = load_training_data()
+    best_hyperparameters = {}
+    hyperparameters_path = ARTIFACT_DIR / "tuned" / "best_hyperparameters.json"
+    hyperparameters_path.parent.mkdir(parents=True, exist_ok=True)
 
     for model_name in get_regression_models():
+        print(f"\nTuning {model_name}...", flush=True)
+
         def objective(trial):
             parameters = suggest_regression_parameters(trial, model_name)
             model = build_regression_model(model_name, parameters)
@@ -42,11 +48,17 @@ def main():
             direction="minimize",
             sampler=optuna.samplers.TPESampler(seed=42),
         )
-        study.optimize(objective, n_trials=N_TRIALS)
+        study.optimize(objective, n_trials=N_TRIALS, show_progress_bar=True)
+        best_hyperparameters[model_name] = study.best_params
+        hyperparameters_path.write_text(
+            json.dumps(best_hyperparameters, indent=2) + "\n",
+            encoding="utf-8",
+        )
         print(
             f"\n===== {model_name} (Optuna 5-Fold CV) =====\n"
             f"Best MAE: {study.best_value:.2f}\n"
-            f"Best hyperparameters: {study.best_params}"
+            f"Best hyperparameters: {study.best_params}\n"
+            f"Saved best hyperparameters to: {hyperparameters_path}"
         )
 
         best_model = build_regression_model(model_name, study.best_params)

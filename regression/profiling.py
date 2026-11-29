@@ -46,7 +46,6 @@ if __name__ == "__main__":
     project_dir = Path(__file__).resolve().parent.parent
 
     datasets = [
-        ("With duplicates", "H2_cleaned2.csv"),
         ("Without duplicates", "H2_cleaned3.csv")
     ]
 
