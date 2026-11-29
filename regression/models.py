@@ -92,16 +92,7 @@ def get_regression_models():
                 "max_depth": 3,
             },
         ),
-        "XGBoost": build_regression_model(
-            "XGBoost",
-            {
-                "n_estimators": 300,
-                "learning_rate": 0.05,
-                "max_depth": 6,
-                "subsample": 0.8,
-                "colsample_bytree": 0.8,
-            },
-        ),
+        "XGBoost": build_regression_model("XGBoost"),
     }
 
 def build_regression_pipeline(X_train, model=None):
