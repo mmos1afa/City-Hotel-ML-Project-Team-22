@@ -1,34 +1,27 @@
-"""Reproducible classification holdout and cross-validation fold definitions.
+"""Generate and verify the classification assignments with python -m classification.split."""
 
-Run from the repository root: python -m classification.split
-No models or preprocessing are fitted by this file.
-"""
-
+from hashlib import sha256
+from io import BytesIO
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 
+import numpy as np
 import pandas as pd
-from sklearn.model_selection import (
-    StratifiedGroupKFold,
-    StratifiedKFold,
-    train_test_split,
-)
+from sklearn.model_selection import StratifiedGroupKFold
 
-from classification.features import (select_classification_features)
+from classification.features import DATA_PATH, select_classification_features
 
 ROOT = Path(__file__).resolve().parents[1]
-DATA_PATH = ROOT / "data" / "cleaned" / "H2_cleaned2.csv"
-OUTPUT_PATH = ROOT / "outputs" / "classification" / "tables"
+MANIFEST_PATH = ROOT / "outputs/classification/tables/grouped_split_manifest.csv"
 SEED = 42
-TEST_SIZE = 0.20
 N_FOLDS = 5
 
 
-def split_data(X, y):
-    """Reserve a stratified 20% holdout; return 80% development and 20% test."""
-    return train_test_split(
-        X, y, test_size=TEST_SIZE, random_state=SEED, stratify=y 
-    )#stratify tells the function to split the data based on y (iscanceled) so that the proportion of canceled and not canceled bookings is the same in both the development and test sets.
-
+def read_source(path):
+    """Hash the exact CSV bytes used for feature extraction, including row order."""
+    source = path.read_bytes()
+    X, y = select_classification_features(pd.read_csv(BytesIO(source), skipinitialspace=True))
+    return X, y, sha256(source).hexdigest()
 
 
 def get_feature_groups(X):
@@ -38,62 +31,94 @@ def get_feature_groups(X):
     return group_ids
 
 
+def grouped_folds(X, y, groups):
+    cv = StratifiedGroupKFold(n_splits=N_FOLDS, shuffle=True, random_state=SEED)
+    return cv.split(X, y, groups)
 
-def make_cv_folds(X_dev, y_dev, group_aware=False):
-    """Return 5 (train_positions, validation_positions) pairs within development."""
-    if group_aware:
-        groups = get_feature_groups(X_dev)
-        cv = StratifiedGroupKFold(
-            n_splits=N_FOLDS, shuffle=True, random_state=SEED
-        )
-        return list(cv.split(X_dev, y_dev, groups=groups))
 
-    cv = StratifiedKFold(n_splits=N_FOLDS, shuffle=True, random_state=SEED)
-    return list(cv.split(X_dev, y_dev))
+def build_manifest(X, y, digest):
+    groups = get_feature_groups(X)
+    totals = np.bincount(y, minlength=2)
+
+    def deviation(candidate):
+        counts = np.bincount(y.iloc[candidate[1]], minlength=2)
+        # Sum |count / total - 1/5| with the common denominator removed.
+        # Integer arithmetic preserves exact ties for min's first-candidate rule.
+        errors = abs(N_FOLDS * counts - totals)
+        return errors[0] * totals[1] + errors[1] * totals[0]
+
+    dev, test = min(grouped_folds(X, y, groups), key=deviation)
+    manifest = pd.DataFrame({
+        "source_row_index": X.index,
+        "group_id": groups,
+        "subset": "development",
+        "validation_fold": pd.array([pd.NA] * len(X), dtype="Int64"),
+        "source_sha256": digest,
+    })
+    manifest.loc[test, "subset"] = "test"
+    for number, (_, val) in enumerate(grouped_folds(X.iloc[dev], y.iloc[dev], groups[dev]), 1):
+        manifest.loc[dev[val], "validation_fold"] = number
+    return manifest
+
+
+def development_partitions(X, y, digest, manifest):
+    """Validate saved source assignments, then convert folds to development positions."""
+    if not manifest["source_sha256"].eq(digest).all():
+        raise ValueError("Source CSV fingerprint changed. Regenerate the grouped split.")
+    if not np.array_equal(manifest["source_row_index"], X.index):
+        raise ValueError("Manifest must contain every source row once in source order.")
+    groups = get_feature_groups(X)
+    if not np.array_equal(groups, manifest["group_id"]):
+        raise ValueError("Manifest groups differ from the extracted predictors.")
+
+    subset = manifest["subset"]
+    dev = np.flatnonzero(subset == "development")
+    test = np.flatnonzero(subset == "test")
+    numbers = manifest["validation_fold"]
+    if (len(dev) + len(test) != len(X) or numbers.iloc[test].notna().any()
+            or not numbers.iloc[dev].isin(range(1, N_FOLDS + 1)).all()):
+        raise ValueError("Invalid subset or validation fold assignment.")
+
+    def check_pair(left, right):
+        if np.intersect1d(groups[left], groups[right]).size:
+            raise ValueError("A predictor group crosses the partition boundary.")
+        if set(y.iloc[left]) != {0, 1} or set(y.iloc[right]) != {0, 1}:
+            raise ValueError("Each partition must contain both cancellation classes.")
+
+    check_pair(dev, test)
+    folds = []
+    for number in range(1, N_FOLDS + 1):
+        is_val = numbers.iloc[dev].eq(number)
+        train, val = np.flatnonzero(~is_val), np.flatnonzero(is_val)
+        check_pair(dev[train], dev[val])
+        folds.append((train, val))
+    return X.iloc[dev], y.iloc[dev], folds
+
+
+def load_development(data_path=DATA_PATH, manifest_path=MANIFEST_PATH):
+    X, y, digest = read_source(data_path)
+    return development_partitions(X, y, digest, pd.read_csv(manifest_path))
 
 
 def main():
-    df = pd.read_csv(DATA_PATH, skipinitialspace=True)
-    X, y = select_classification_features(df)
-    X_dev, X_test, y_dev, y_test = split_data(X, y)
+    X, y, digest = read_source(DATA_PATH)
+    manifest = build_manifest(X, y, digest)
+    _, y_dev, folds = development_partitions(X, y, digest, manifest)
+    MANIFEST_PATH.parent.mkdir(parents=True, exist_ok=True)
+    with NamedTemporaryFile(dir=MANIFEST_PATH.parent, suffix=".tmp", delete=False) as tmp:
+        temp_path = Path(tmp.name)
+    try:
+        manifest.to_csv(temp_path, index=False)
+        temp_path.replace(MANIFEST_PATH)
+    finally:
+        temp_path.unlink(missing_ok=True)
 
-    normal_folds = make_cv_folds(X_dev, y_dev)
-    group_folds = make_cv_folds(X_dev, y_dev, group_aware=True)
-    groups = get_feature_groups(X_dev)
-
-    print(f"Total bookings: {len(X):,}")
-    print(f"Development: {len(X_dev):,} | Test: {len(X_test):,}")
-    print(f"Cancellation rates — full: {y.mean():.2%}, "
-          f"development: {y_dev.mean():.2%}, test: {y_test.mean():.2%}")
-    print(f"Distinct selected-feature patterns in development: {len(set(groups)):,}")
-
-    # Save row assignments (not predictions or fitted model artifacts).
-    manifest = pd.DataFrame(index=X.index)
-    manifest.index.name = "source_row_index"
-    manifest["subset"] = "test"
-    manifest.loc[X_dev.index, "subset"] = "development"
-    manifest["stratified_cv_fold"] = pd.NA
-    manifest["group_cv_fold"] = pd.NA
-
-    for label, folds, column in [
-        ("Standard stratified", normal_folds, "stratified_cv_fold"),
-        ("Group-aware", group_folds, "group_cv_fold"),
-    ]:
-        print(f"\n{label} 5-fold validation (development data only):")
-        for fold_number, (train_pos, val_pos) in enumerate(folds, start=1):
-            val_index = X_dev.iloc[val_pos].index
-            manifest.loc[val_index, column] = fold_number
-            print(f"  Fold {fold_number}: training={len(train_pos):,}, "
-                  f"validation={len(val_pos):,}, "
-                  f"validation cancellation rate={y_dev.iloc[val_pos].mean():.2%}")
-            if label == "Group-aware":
-                assert set(groups[train_pos]).isdisjoint(set(groups[val_pos]))
-
-    OUTPUT_PATH.mkdir(parents=True, exist_ok=True)
-    output_file = OUTPUT_PATH / "split_manifest.csv"
-    manifest.reset_index().to_csv(output_file, index=False)
-    print(f"\nSplit assignments saved to: {output_file}")
-    print("No preprocessing or model was fitted. Test labels are for split checks only.")
+    for label, labels in [("Development", y_dev), ("Test", y[manifest["subset"] == "test"])]:
+        print(f"{label}: {len(labels):,} rows, {labels.sum():,} canceled ({labels.mean():.4%})")
+    for number, (_, val) in enumerate(folds, 1):
+        labels = y_dev.iloc[val]
+        print(f"Validation {number}: {len(labels):,} rows, {labels.sum():,} canceled ({labels.mean():.4%})")
+    print(f"Saved {len(manifest):,} assignments to {MANIFEST_PATH}")
 
 
 if __name__ == "__main__":

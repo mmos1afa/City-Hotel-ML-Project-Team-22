@@ -1,4 +1,4 @@
-"""Evaluate a Logistic Regression baseline using development data only.
+"""Evaluate three classification baselines using development data only.
 
 Run from project root:
     python -m classification.train_baseline
@@ -6,7 +6,9 @@ Run from project root:
 The reserved 20% test set is NOT used for model selection or evaluation here.
 """
 
+import argparse
 from pathlib import Path
+import numpy as np
 import pandas as pd
 import matplotlib.pyplot as plt
 
@@ -22,10 +24,10 @@ from sklearn.linear_model import LogisticRegression
 from sklearn.model_selection import cross_validate
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import FunctionTransformer
+from sklearn.svm import SVC
 
-from classification.features import select_classification_features
 from classification.preprocessing import build_preprocessor
-from classification.split import DATA_PATH, split_data, make_cv_folds
+from classification.split import DATA_PATH, load_development
 
 ROOT = Path(__file__).resolve().parents[1]
 TABLES = ROOT / "outputs" / "classification" / "tables"
@@ -42,6 +44,7 @@ SCORING = {
 
 # Choose which baseline models to run.
 MODELS_TO_RUN = [
+    "logreg",
     "random_forest",
     "hist_gradient_boosting",
 ]
@@ -71,6 +74,9 @@ def build_model(model_name):
             random_state=42
         )
 
+    elif model_name == "svm_rbf":
+        classifier = SVC(kernel="rbf", C=1.0, gamma="scale")
+
     else:
         raise ValueError(f"Unknown model: {model_name}")
 
@@ -91,9 +97,8 @@ def build_model(model_name):
 
 
 
-def evaluate_cv(X_dev, y_dev,model_name, group_aware=False):
-    """Evaluate on 5 validation folds taken only from development data."""
-    folds = make_cv_folds(X_dev, y_dev, group_aware=group_aware)
+def evaluate_cv(X_dev, y_dev, model_name, folds):
+    """Evaluate the supplied development folds and time fitting and scoring."""
     results = cross_validate(
         build_model(model_name), X_dev, y_dev,
         cv=folds,
@@ -107,12 +112,29 @@ def evaluate_cv(X_dev, y_dev,model_name, group_aware=False):
         "fold": range(1, len(folds) + 1),
         **{name: results[f"test_{name}"] for name in SCORING},
         "fit_seconds": results["fit_time"],
+        "score_seconds": results["score_time"],
     })
 
-def analyze_feature_importance(X_dev, y_dev, model_name):
-    """Calculate importance using one development validation fold."""
 
-    folds = make_cv_folds(X_dev, y_dev)
+def run_svm_pilot(X_dev, y_dev, folds):
+    """Fit and score only the first saved development fold."""
+    train, validation = folds[0]
+    print(f"RBF SVM timing pilot, fold 1: {len(train):,} training rows, "
+          f"{len(validation):,} validation rows", flush=True)
+    # The ROC-AUC scorer uses decision_function for SVC. Label metrics use predict.
+    result = evaluate_cv(X_dev, y_dev, "svm_rbf", folds[:1])
+    result.insert(0, "model", "svm_rbf")
+    result.insert(1, "run_type", "timing_pilot")
+    result["training_rows"] = len(train)
+    result["validation_rows"] = len(validation)
+    if not np.isfinite(result[[*SCORING, "fit_seconds", "score_seconds"]]).all().all():
+        raise ValueError("Non-finite SVM timing pilot result")
+    result.to_csv(TABLES / "svm_rbf_timing_pilot_fold1.csv", index=False)
+    print(result.round(4).to_string(index=False))
+
+
+def analyze_feature_importance(X_dev, y_dev, model_name, folds):
+    """Calculate importance using one development validation fold."""
 
     # Use the first fold for a preliminary importance experiment.
     train_pos, val_pos = folds[0]
@@ -149,7 +171,7 @@ def analyze_feature_importance(X_dev, y_dev, model_name):
     print(table.round(4).to_string(index=False))
 
     table.to_csv(
-        TABLES / f"{model_name}_permutation_importance.csv",
+        TABLES / f"{model_name}_grouped_holdout_permutation_importance.csv",
         index=False,
     )
 
@@ -166,62 +188,53 @@ def analyze_feature_importance(X_dev, y_dev, model_name):
     plt.tight_layout()
 
     plt.savefig(
-        FIGURES / f"{model_name}_permutation_importance.png",
+        FIGURES / f"{model_name}_grouped_holdout_permutation_importance.png",
         dpi=150,
     )
     plt.close()
 
 def main():
-    df = pd.read_csv(DATA_PATH, skipinitialspace=True)
-    X, y = select_classification_features(df)
-    X_dev, X_test, y_dev, y_test = split_data(X, y)
+    parser = argparse.ArgumentParser(description=__doc__)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--importance-only", action="store_true",
+                      help="Run only the Random Forest permutation importance experiment.")
+    mode.add_argument("--svm-pilot", action="store_true",
+                      help="Time the untuned RBF SVM on development fold 1 only.")
+    args = parser.parse_args()
+    X_dev, y_dev, folds = load_development()
 
     print("Dataset:", DATA_PATH.name)
     print("Development bookings:", len(X_dev))
-    print("Reserved test bookings:", len(X_test))
     print("Final test set is NOT evaluated.")
 
     TABLES.mkdir(parents=True, exist_ok=True)
-    FIGURES.mkdir(parents=True, exist_ok=True)
+    if args.svm_pilot:
+        run_svm_pilot(X_dev, y_dev, folds)
+        return
+    if args.importance_only:
+        FIGURES.mkdir(parents=True, exist_ok=True)
+        analyze_feature_importance(X_dev, y_dev, IMPORTANCE_MODEL, folds)
+        return
 
-    # Compare the selected baseline models.
+    comparison = []
     for model_name in MODELS_TO_RUN:
 
         print(f"\n========== {model_name.upper()} ==========")
 
-        for strategy, group_aware in [
-            ("stratified", False),
-            ("group_aware", True),
-        ]:
+        fold_table = evaluate_cv(X_dev, y_dev, model_name, folds).drop(columns="score_seconds")
+        metrics = fold_table[[*SCORING, "fit_seconds"]]
+        if not np.isfinite(metrics.to_numpy()).all():
+            raise ValueError(f"Non-finite fold result for {model_name}")
+        fold_table.to_csv(TABLES / f"{model_name}_grouped_holdout_folds.csv", index=False)
+        comparison.append({
+            "model": model_name,
+            **metrics.mean().add_suffix("_mean").to_dict(),
+            **metrics.std(ddof=1).add_suffix("_std").to_dict(),
+        })
 
-            fold_table = evaluate_cv(
-                X_dev,
-                y_dev,
-                model_name,
-                group_aware=group_aware,
-            )
-
-            summary = fold_table[list(SCORING)].agg(["mean", "std"])
-
-            print(f"\n{strategy} 5-fold CV:")
-            print(summary.round(4).to_string())
-
-            fold_table.to_csv(
-                TABLES / f"{model_name}_{strategy}_folds.csv",
-                index=False,
-            )
-
-            summary.to_csv(
-                TABLES / f"{model_name}_{strategy}_summary.csv"
-            )
-
-    # Feature importance is calculated separately from CV scores.
-    if IMPORTANCE_MODEL is not None:
-        analyze_feature_importance(
-            X_dev,
-            y_dev,
-            IMPORTANCE_MODEL,
-        )
+    table = pd.DataFrame(comparison)
+    table.to_csv(TABLES / "grouped_holdout_baseline_comparison.csv", index=False)
+    print(table.round(4).to_string(index=False))
 
     print("\nAll experiments complete. Final test set untouched.")
 
