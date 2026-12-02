@@ -1,15 +1,23 @@
 from pathlib import Path
+import sys
 from tempfile import TemporaryDirectory
 import unittest
+
+# Let the file run directly (Run button / `python tests/...py`), not only
+# via `python -m unittest` from the project root.
+PROJECT_DIR = Path(__file__).resolve().parent.parent
+if str(PROJECT_DIR) not in sys.path:
+    sys.path.insert(0, str(PROJECT_DIR))
 
 import numpy as np
 from joblib import dump, load
 from sklearn.dummy import DummyRegressor
 
-from regression.blending import PredictionBlend, calculate_fold_metrics
+from sklearn.ensemble import VotingRegressor
 
-
-class PredictionBlendTests(unittest.TestCase):
+from regression.blend_model import normalize_weights
+from regression.blending import calculate_fold_metrics
+class VotingRegressorTests(unittest.TestCase):
     def setUp(self):
         self.X = np.zeros((4, 2))
         self.models = [
@@ -17,34 +25,37 @@ class PredictionBlendTests(unittest.TestCase):
             for value in (10, 20, 60)
         ]
 
-    def test_equal_average_of_fitted_models(self):
-        np.testing.assert_allclose(PredictionBlend(self.models).predict(self.X), [30] * 4)
+    def create_voting_regressor(self, weights=None):
+        estimators = [
+            (f"model_{index}", model)
+            for index, model in enumerate(self.models)
+        ]
+        return VotingRegressor(
+            estimators=estimators,
+            weights=normalize_weights(weights),
+        ).fit(self.X, np.zeros(4))
 
-    def test_normalizes_custom_weights(self):
-        blend = PredictionBlend(self.models, [2, 1, 1])
-        np.testing.assert_allclose(blend.predict(self.X), [25] * 4)
+    def test_equal_average(self):
+        regressor = self.create_voting_regressor()
+        np.testing.assert_allclose(regressor.predict(self.X), [30] * 4)
 
-    def test_zero_weight_excludes_model(self):
-        blend = PredictionBlend(self.models, [1, 0, 0])
-        np.testing.assert_allclose(blend.predict(self.X), [10] * 4)
+    def test_custom_weights(self):
+        regressor = self.create_voting_regressor([2, 1, 1])
+        np.testing.assert_allclose(regressor.predict(self.X), [25] * 4)
 
     def test_rejects_invalid_weights(self):
         for weights in ([0, 0, 0], [-1, 1, 1], [1, 2], [1, np.nan, 1], [1, np.inf, 1]):
             with self.subTest(weights=weights), self.assertRaises(ValueError):
-                PredictionBlend(self.models, weights)
+                normalize_weights(weights)
 
-    def test_requires_three_models(self):
-        with self.assertRaises(ValueError):
-            PredictionBlend(self.models[:2])
-
-    def test_blend_can_be_saved_and_loaded_for_inference(self):
-        blend = PredictionBlend(self.models, [2, 1, 1])
+    def test_voting_regressor_can_be_saved_and_loaded_for_inference(self):
+        regressor = self.create_voting_regressor([2, 1, 1])
         with TemporaryDirectory() as directory:
-            artifact_path = Path(directory) / "blend.joblib"
-            dump(blend, artifact_path)
-            loaded_blend = load(artifact_path)
+            artifact_path = Path(directory) / "voting_regressor.joblib"
+            dump(regressor, artifact_path)
+            loaded_regressor = load(artifact_path)
 
-        np.testing.assert_allclose(loaded_blend.predict(self.X), [25] * 4)
+        np.testing.assert_allclose(loaded_regressor.predict(self.X), [25] * 4)
 
     def test_fold_metrics_average_folds_equally(self):
         y_true = np.array([0, 5, 10, 10, 20])
@@ -61,4 +72,5 @@ class PredictionBlendTests(unittest.TestCase):
 
 
 if __name__ == "__main__":
-    unittest.main()
+    # verbosity=2 prints every test name with its result
+    unittest.main(verbosity=2)

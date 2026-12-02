@@ -73,7 +73,7 @@ def main():
         row = {
             "model": model_name,
             "stage": "baseline",
-            "data_version": "before duplicate fix",
+            "data_version": "after duplicate fix + DaysSinceDay0",
             "preprocessing": (
                 "numeric: median + StandardScaler; "
                 "categorical: most frequent + OneHotEncoder"
@@ -93,7 +93,17 @@ def main():
         dump(pipeline, artifact_path)
         print(f"Saved baseline model to: {artifact_path}")
     RESULTS_PATH.parent.mkdir(parents=True, exist_ok=True)
-    pd.DataFrame(results).to_csv(RESULTS_PATH, index=False)
+    current_results = pd.DataFrame(results)
+    if RESULTS_PATH.exists():
+        previous_results = pd.read_csv(RESULTS_PATH)
+        previous_results = previous_results[
+            previous_results["data_version"] != "after duplicate fix + DaysSinceDay0"
+        ]
+        current_results = pd.concat(
+            [previous_results, current_results],
+            ignore_index=True,
+        )
+    current_results.to_csv(RESULTS_PATH, index=False)
     print(f"\nSaved CV results to: {RESULTS_PATH}")
 
 if __name__ == "__main__":

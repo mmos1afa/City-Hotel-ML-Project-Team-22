@@ -2,7 +2,10 @@
 import pandas as pd
 from pathlib import Path
 
-from features import create_regression_features
+try:
+    from .features import add_days_since_day0, create_regression_features
+except ImportError:
+    from features import add_days_since_day0, create_regression_features
 
 
 # Columns that must not be used to predict ADR at booking time
@@ -16,7 +19,11 @@ LEAKAGE_COLUMNS = [
 ]
 
 
-def prepare_regression_data(df, excluded_columns=None):
+def prepare_regression_data(
+    df,
+    excluded_columns=None,
+    drop_duplicates=False,
+):
 
     df = df.loc[df["ADR"] != 0].copy()
 
@@ -28,11 +35,19 @@ def prepare_regression_data(df, excluded_columns=None):
 
     # Keep only allowed input features
     excluded_columns = excluded_columns or []
-    X = df.drop(columns=LEAKAGE_COLUMNS + ["ADR"] + excluded_columns)
+    columns_to_drop = [
+        column
+        for column in LEAKAGE_COLUMNS + ["ADR"] + excluded_columns
+        if column in df.columns
+    ]
+    X = df.drop(columns=columns_to_drop)
 
     # Combine features and target for saving
     regression_df = X.copy()
     regression_df["ADR"] = y
+    if drop_duplicates:
+        regression_df = regression_df.drop_duplicates()
+    regression_df = regression_df.reset_index(drop=True)
 
     return regression_df
 
@@ -48,24 +63,24 @@ if __name__ == "__main__":
 
     datasets = [
         (
-            "H2_cleaned2.csv",
-            "H2_regression_with_duplicates.csv",
-            []
-        ),
-        (
             "H2_cleaned3.csv",
             "H2_regression_without_duplicates.csv",
-            ["TotalGuests"]
+            ["TotalGuests", "IsFamilyBooking"],
+            True,
         )
     ]
 
-    for input_name, output_name, excluded_columns in datasets:
+    for input_name, output_name, excluded_columns, drop_duplicates in datasets:
 
         # Load cleaned dataset
         df = pd.read_csv(data_dir / input_name)
 
         # Prepare regression dataset
-        regression_df = prepare_regression_data(df, excluded_columns)
+        regression_df = prepare_regression_data(
+            df,
+            excluded_columns,
+            drop_duplicates=drop_duplicates,
+        )
 
         # Save to a separate CSV
         output_path = data_dir / output_name
@@ -89,6 +104,8 @@ if __name__ == "__main__":
     no_duplicates_path = data_dir / "H2_regression_without_duplicates.csv"
     no_duplicates_df = pd.read_csv(no_duplicates_path)
     filtered_df = filter_no_duplicates_dataset(no_duplicates_df)
+    # Replace ArrivalDateYear/Month/DayOfMonth with DaysSinceDay0
+    filtered_df = add_days_since_day0(filtered_df)
     filtered_df.to_csv(no_duplicates_path, index=False)
 
     print("\n===== Requested no-duplicates filters =====")

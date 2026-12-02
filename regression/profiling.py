@@ -1,6 +1,34 @@
 
+import matplotlib.pyplot as plt
 import pandas as pd
 from pathlib import Path
+
+
+def plot_adr_distribution(df, dataset_name, output_path):
+    adr = df["ADR"].dropna()
+    if adr.empty:
+        raise ValueError(f"No ADR values found for {dataset_name}")
+
+    figure, axis = plt.subplots(figsize=(10, 6))
+    axis.hist(adr, bins=50, edgecolor="white")
+    axis.axvline(
+        adr.median(),
+        color="red",
+        linestyle="--",
+        label=f"Median: {adr.median():.2f}",
+    )
+    axis.set_title(f"ADR Distribution - {dataset_name}")
+    axis.set_xlabel("ADR")
+    axis.set_ylabel("Number of bookings")
+    axis.grid(axis="y", alpha=0.3)
+    axis.legend()
+
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    figure.tight_layout()
+    figure.savefig(output_path, dpi=150)
+    print(f"\nSaved ADR distribution graph to: {output_path}")
+    plt.show()
+    plt.close(figure)
 
 
 def profile_adr(df, dataset_name):
@@ -46,7 +74,7 @@ if __name__ == "__main__":
     project_dir = Path(__file__).resolve().parent.parent
 
     datasets = [
-        ("Without duplicates", "H2_cleaned3.csv")
+        ("H2 regression without duplicates", "H2_regression_without_duplicates.csv")
     ]
 
     for name, filename in datasets:
@@ -56,3 +84,8 @@ if __name__ == "__main__":
         df = pd.read_csv(path)
 
         profile_adr(df, name)
+        plot_adr_distribution(
+            df,
+            name,
+            project_dir / "artifacts" / "regression" / "adr_distribution.png",
+        )

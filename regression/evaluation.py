@@ -37,7 +37,7 @@ def evaluate_regression_model(model, X_val, y_val, model_name="Baseline Model"):
 
 def main():
     from models import get_regression_models
-    from workflow import get_model_artifact_path, load_test_data
+    from workflow import ARTIFACT_DIR, get_model_artifact_path, load_test_data
 
     X_test, y_test = load_test_data()
     model_names = get_regression_models()
@@ -65,6 +65,21 @@ def main():
                 y_test,
                 model_name=f"{model_name} - {workflow_name.title()} (Test)",
             )
+
+    # Blend of tuned RF + GB + XGBoost, saved by blending.py
+    blend_path = ARTIFACT_DIR / "tuned" / "voting_regressor.joblib"
+    if blend_path.exists():
+        evaluate_regression_model(
+            load(blend_path),
+            X_test,
+            y_test,
+            model_name="Three-model Blend - Tuned (Test)",
+        )
+    else:
+        print(
+            f"\nSkipping blend: {blend_path} not found. "
+            "Run python -m regression.blending first."
+        )
 
 
 if __name__ == "__main__":

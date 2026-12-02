@@ -11,19 +11,22 @@ from pathlib import Path
 
 import numpy as np
 from joblib import dump
+from sklearn.ensemble import VotingRegressor
 from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
-from sklearn.model_selection import KFold, cross_validate
+from sklearn.model_selection import KFold, cross_val_predict
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from regression.blend_model import PredictionBlend, normalize_weights
+from regression.blend_model import normalize_weights
 from regression.models import build_regression_model, build_regression_pipeline
 from regression.workflow import ARTIFACT_DIR, load_training_data
 
 
 BLEND_MODELS = ("Random Forest", "Gradient Boosting", "XGBoost")
+# XGBoost has the best CV MAE, so it gets half the vote: RF 25%, GB 25%, XGB 50%
+DEFAULT_WEIGHTS = (1, 1, 2)
 CROSS_VALIDATION = KFold(n_splits=5, shuffle=True, random_state=42)
 CROSS_VALIDATION_JOBS = min(CROSS_VALIDATION.n_splits, os.cpu_count() or 1)
 CV_SCORING = {
@@ -73,30 +76,18 @@ def generate_validation_predictions(model_name, parameters, X, y, folds):
     if "n_jobs" in model.get_params():
         model.set_params(n_jobs=1)
     pipeline = build_regression_pipeline(X, model=model)
-    folds = list(CROSS_VALIDATION.split(X, y))
-    cv_results = cross_validate(
+    # cross_val_predict returns only the out-of-fold predictions; the fitted
+    # fold models are discarded inside each worker instead of being copied
+    # back here (5 Random Forests are ~2 GB, which made the run fail).
+    predictions = cross_val_predict(
         pipeline,
         X,
         y,
         cv=folds,
-        scoring=CV_SCORING,
-        return_estimator=True,
         n_jobs=CROSS_VALIDATION_JOBS,
         verbose=10,
     )
-
-    predictions = np.empty(len(y), dtype=float)
-    for (_, validation_indices), fitted_pipeline in zip(
-        folds, cv_results["estimator"]
-    ):
-        predictions[validation_indices] = fitted_pipeline.predict(
-            X.iloc[validation_indices]
-        )
-    fold_scores = {
-        "MAE": -cv_results["test_MAE"],
-        "RMSE": -cv_results["test_RMSE"],
-        "R2": cv_results["test_R2"],
-    }
+    fold_scores = calculate_fold_metrics(y, predictions, folds)
     return predictions, fold_scores
 
 
@@ -104,10 +95,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--weights", nargs=3, type=float, metavar=("RF", "GB", "XGB"),
-        help="Weights for Random Forest, Gradient Boosting, XGBoost (default: equal).",
+        help="Weights for Random Forest, Gradient Boosting, XGBoost "
+             f"(default: {' '.join(map(str, DEFAULT_WEIGHTS))}).",
     )
     args = parser.parse_args()
-    weights = normalize_weights(args.weights)
+    weights = normalize_weights(args.weights or DEFAULT_WEIGHTS)
     parameters_path = ARTIFACT_DIR / "tuned" / "best_hyperparameters.json"
     if not parameters_path.exists():
         parser.error("Run python -m regression.tuning first to save tuned hyperparameters.")
@@ -174,21 +166,26 @@ def main():
     )
     print(f"\nSaved validation results to: {results_path}")
 
-    final_models = []
+    final_estimators = []
     for model_name in BLEND_MODELS:
-        print(f"Fitting final {model_name} pipeline on the training split...", flush=True)
+        print(f"Preparing final {model_name} pipeline...", flush=True)
         model = build_regression_model(
             model_name,
             best_hyperparameters[model_name],
         )
         pipeline = build_regression_pipeline(X_train, model=model)
-        pipeline.fit(X_train, y_train)
-        final_models.append(pipeline)
+        estimator_name = model_name.lower().replace(" ", "_")
+        final_estimators.append((estimator_name, pipeline))
 
-    blend = PredictionBlend(final_models, weights)
-    model_path = tuned_artifact_dir / "prediction_blend.joblib"
-    dump(blend, model_path)
-    print(f"Saved trained blend for inference to: {model_path}")
+    voting_regressor = VotingRegressor(
+        estimators=final_estimators,
+        weights=weights,
+    )
+    print("Fitting final blend on the full training split...", flush=True)
+    voting_regressor.fit(X_train, y_train)
+    model_path = tuned_artifact_dir / "voting_regressor.joblib"
+    dump(voting_regressor, model_path, compress=3)
+    print(f"Saved trained VotingRegressor for inference to: {model_path}")
 
 
 if __name__ == "__main__":

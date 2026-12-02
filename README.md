@@ -13,14 +13,15 @@ The validation run does not read the held-out test split. It reports the mean
 and standard deviation of each fold's MAE, RMSE, and R2 for each model and the
 blend. It saves the validation report to
 `artifacts/regression/tuned/blending_validation_results.json` and the fitted
-blend to `artifacts/regression/tuned/prediction_blend.joblib` for inference.
+VotingRegressor to `artifacts/regression/tuned/voting_regressor.joblib` for
+inference.
 
 Optional weights follow the order Random Forest, Gradient Boosting, XGBoost and
 are normalized to sum to one: `python -m regression.blending --weights 2 1 1`.
 If you try multiple weight settings and choose one based on these validation
 scores, the validation folds have become part of weight selection; do not treat
-that blend score as an independent estimate. Reserve the held-out test split
-for one final evaluation.
+that VotingRegressor score as an independent estimate. Reserve the held-out
+test split for one final evaluation.
 
 University CSE382 machine learning project for City Hotel booking data.
 This repository is a skeleton only: no data loading, cleaning, preprocessing,
