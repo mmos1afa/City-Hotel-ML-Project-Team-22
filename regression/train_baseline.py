@@ -13,10 +13,15 @@ from sklearn.model_selection import (
     cross_validate,
 )
 
-from models import build_regression_pipeline, get_regression_models
+from models import build_regression_pipeline, get_baseline_regression_models
 from workflow import get_model_artifact_path, load_training_data
 RESULTS_PATH = (
     CURRENT_DIR.parent / "reports" / "regression" / "baseline_cv_results.csv"
+)
+# Rows with this label are replaced on rerun; change it for a new dataset version.
+DATA_VERSION = (
+    "5 features removed (TotalNights, TotalGuests, IsFamilyBooking, "
+    "ArrivalDateWeekNumber, DistributionChannel) + DayofBooking"
 )
 
 cross_validation = KFold(n_splits=5, shuffle=True, random_state=42)
@@ -29,7 +34,7 @@ scoring = {
 
 def main():
     X_train, y_train = load_training_data()
-    models = get_regression_models()
+    models = get_baseline_regression_models()
     results = []
     for model_name, model in models.items():
         pipeline = build_regression_pipeline(
@@ -73,7 +78,7 @@ def main():
         row = {
             "model": model_name,
             "stage": "baseline",
-            "data_version": "after duplicate fix + DaysSinceDay0",
+            "data_version": DATA_VERSION,
             "preprocessing": (
                 "numeric: median + StandardScaler; "
                 "categorical: most frequent + OneHotEncoder"
@@ -97,7 +102,7 @@ def main():
     if RESULTS_PATH.exists():
         previous_results = pd.read_csv(RESULTS_PATH)
         previous_results = previous_results[
-            previous_results["data_version"] != "after duplicate fix + DaysSinceDay0"
+            previous_results["data_version"] != DATA_VERSION
         ]
         current_results = pd.concat(
             [previous_results, current_results],

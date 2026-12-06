@@ -56,3 +56,32 @@ def add_days_since_day0(df):
         (arrival_date - pd.Timestamp(DAY_ZERO)).dt.days,
     )
     return df.drop(columns=ARRIVAL_DATE_COLUMNS)
+
+
+def add_day_of_booking(df):
+    """Add DayofBooking = DaysSinceDay0 - LeadTime.
+
+    DaysSinceDay0 is the arrival day counted from 2015-07-01 and LeadTime is
+    the number of days between booking and arrival, so DayofBooking is the
+    day the booking was made on the same day scale (it can be negative for
+    bookings made before 2015-07-01). It is a day index, not a weekday.
+    Both inputs are known when the booking is made, and ADR is not used.
+    Missing inputs stay missing (no imputation here).
+    """
+    df = df.copy()
+    day_of_booking = df["DaysSinceDay0"] - df["LeadTime"]
+    if "DayofBooking" in df.columns:
+        existing = df["DayofBooking"]
+        same = (existing == day_of_booking) | (
+            existing.isna() & day_of_booking.isna()
+        )
+        if not same.all():
+            raise ValueError(
+                "Existing DayofBooking does not match DaysSinceDay0 - LeadTime "
+                f"in {int((~same).sum())} rows."
+            )
+        return df
+    # Put the new column right after DaysSinceDay0, to keep the file readable
+    position = df.columns.get_loc("DaysSinceDay0") + 1
+    df.insert(position, "DayofBooking", day_of_booking)
+    return df

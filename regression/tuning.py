@@ -1,27 +1,37 @@
 import argparse
 import json
 import sys
+import time
 from pathlib import Path
-from joblib import dump
+from joblib import Parallel, delayed, dump
 
 CURRENT_DIR = Path(__file__).resolve().parent
 if str(CURRENT_DIR) not in sys.path:
     sys.path.append(str(CURRENT_DIR))
 
+import numpy as np
 import optuna
-from sklearn.model_selection import KFold, cross_val_score
+from sklearn.base import clone
+from sklearn.metrics import mean_absolute_error
+from sklearn.model_selection import KFold
 
 from models import (
     build_regression_model,
     build_regression_pipeline,
     get_regression_models,
+    get_tree_count,
     suggest_regression_parameters,
 )
 from workflow import ARTIFACT_DIR, get_model_artifact_path, load_training_data
 
 N_TRIALS = 5
 # Random Forest got worse after 5 trials (MAE 8.0 -> 11.35), so it gets more.
-TRIALS_PER_MODEL = {"Random Forest": 30}
+# Gradient Boosting and XGBoost search up to 700 trees, so they get more too.
+TRIALS_PER_MODEL = {
+    "Random Forest": 30,
+    "Gradient Boosting": 35,
+    "XGBoost": 35,
+}
 # Stop a model's search after this many seconds even if trials remain.
 TIMEOUT_PER_MODEL_S = {"Random Forest": 2 * 60 * 60}
 # Baseline settings tried first, so tuning can never end up worse than baseline.
@@ -37,6 +47,56 @@ BASELINE_TRIALS = {
 CROSS_VALIDATION = KFold(n_splits=5, shuffle=True, random_state=42)
 
 
+def _fit_and_score_fold(pipeline, X, y, train_index, validation_index):
+    """Fit on one training fold and score MAE on its untouched validation fold.
+
+    Preprocessing is fitted on the training fold only (it is inside the
+    pipeline). Early stopping (GB, XGBoost) holds out part of the training
+    fold, never the validation fold.
+    """
+    pipeline = clone(pipeline)
+    start = time.perf_counter()
+    pipeline.fit(X.iloc[train_index], y.iloc[train_index])
+    fit_time = time.perf_counter() - start
+    predictions = pipeline.predict(X.iloc[validation_index])
+    mae = mean_absolute_error(y.iloc[validation_index], predictions)
+    trees, stopped_early = get_tree_count(pipeline.named_steps["model"])
+    return mae, trees, stopped_early, fit_time
+
+
+def cross_validate_mae(pipeline, X, y, cv=CROSS_VALIDATION):
+    """5-fold CV MAE plus trees used and fit time for every fold.
+
+    Gives the same MAE as cross_val_score(scoring="neg_mean_absolute_error")
+    but also reports what early stopping chose in each fold.
+    """
+    model = pipeline.named_steps["model"]
+    # Single-threaded models (Gradient Boosting) train the folds in parallel;
+    # multi-threaded ones (Random Forest, XGBoost) train them one at a time.
+    fold_jobs = 1 if "n_jobs" in model.get_params() else cv.get_n_splits()
+    results = Parallel(n_jobs=fold_jobs)(
+        delayed(_fit_and_score_fold)(pipeline, X, y, train_index, validation_index)
+        for train_index, validation_index in cv.split(X, y)
+    )
+    maes, trees, stopped_early, fit_times = zip(*results)
+    return {
+        "fold_mae": [float(value) for value in maes],
+        "mae": float(np.mean(maes)),
+        "fold_trees": list(trees),
+        "early_stopping_folds": int(sum(stopped_early)),
+        "fit_time_mean_s": float(np.mean(fit_times)),
+    }
+
+
+def update_json(path, model_name, value):
+    """Re-read the file before writing, so other models' entries are kept."""
+    saved = (
+        json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    )
+    saved[model_name] = value
+    path.write_text(json.dumps(saved, indent=2) + "\n", encoding="utf-8")
+
+
 def main():
     all_models = list(get_regression_models())
     parser = argparse.ArgumentParser(description="Optuna tuning (TPE sampler).")
@@ -49,29 +109,27 @@ def main():
 
     X_train, y_train = load_training_data()
     hyperparameters_path = ARTIFACT_DIR / "tuned" / "best_hyperparameters.json"
+    summary_path = ARTIFACT_DIR / "tuned" / "tuning_summary.json"
     hyperparameters_path.parent.mkdir(parents=True, exist_ok=True)
-    # Keep the saved settings of models that are not re-tuned in this run
-    best_hyperparameters = (
-        json.loads(hyperparameters_path.read_text(encoding="utf-8"))
-        if hyperparameters_path.exists() else {}
-    )
 
     for model_name in args.models:
         n_trials = TRIALS_PER_MODEL.get(model_name, N_TRIALS)
         print(f"\nTuning {model_name} ({n_trials} trials)...", flush=True)
+        tuning_start = time.perf_counter()
 
         def objective(trial):
             parameters = suggest_regression_parameters(trial, model_name)
             model = build_regression_model(model_name, parameters)
             pipeline = build_regression_pipeline(X_train, model=model)
-            scores = cross_val_score(
-                pipeline,
-                X_train,
-                y_train,
-                cv=CROSS_VALIDATION,
-                scoring="neg_mean_absolute_error",
+            cv_result = cross_validate_mae(pipeline, X_train, y_train)
+            # Saved as user_attrs_* columns in the trials CSV
+            trial.set_user_attr("fold_mae", cv_result["fold_mae"])
+            trial.set_user_attr("fold_trees", cv_result["fold_trees"])
+            trial.set_user_attr(
+                "early_stopping_folds", cv_result["early_stopping_folds"]
             )
-            return -scores.mean()
+            trial.set_user_attr("fit_time_mean_s", cv_result["fit_time_mean_s"])
+            return cv_result["mae"]
 
         study = optuna.create_study(
             direction="minimize",
@@ -89,27 +147,57 @@ def main():
             model_name.lower().replace(" ", "_") + "_optuna_trials.csv"
         )
         study.trials_dataframe().to_csv(trials_path, index=False)
-        print(f"Completed trials: {len(study.trials)} (log: {trials_path})")
-        best_hyperparameters[model_name] = study.best_params
-        hyperparameters_path.write_text(
-            json.dumps(best_hyperparameters, indent=2) + "\n",
-            encoding="utf-8",
-        )
+        completed_trials = [
+            trial for trial in study.trials
+            if trial.state == optuna.trial.TrialState.COMPLETE
+        ]
+        print(f"Completed trials: {len(completed_trials)} (log: {trials_path})")
+        # Keep the saved settings of models that are not re-tuned in this run
+        update_json(hyperparameters_path, model_name, study.best_params)
+        best_attrs = study.best_trial.user_attrs
         print(
             f"\n===== {model_name} (Optuna 5-Fold CV) =====\n"
             f"Best MAE: {study.best_value:.2f}\n"
             f"Best hyperparameters: {study.best_params}\n"
+            f"Trees used per fold: {best_attrs.get('fold_trees')} "
+            f"(early stopping in {best_attrs.get('early_stopping_folds')}/5 folds)\n"
             f"Saved best hyperparameters to: {hyperparameters_path}"
         )
+        search_time = time.perf_counter() - tuning_start
 
         best_model = build_regression_model(model_name, study.best_params)
         pipeline = build_regression_pipeline(X_train, model=best_model)
+        start = time.perf_counter()
         pipeline.fit(X_train, y_train)
+        final_fit_time = time.perf_counter() - start
+        final_trees, final_stopped_early = get_tree_count(
+            pipeline.named_steps["model"]
+        )
+        print(
+            f"Final model trees: {final_trees} "
+            f"(early stopping triggered: {final_stopped_early})"
+        )
 
         artifact_path = get_model_artifact_path("tuned", model_name)
         artifact_path.parent.mkdir(parents=True, exist_ok=True)
         dump(pipeline, artifact_path)
         print(f"Saved tuned model to: {artifact_path}")
+
+        update_json(summary_path, model_name, {
+            "best_cv_mae": study.best_value,
+            "best_fold_mae": best_attrs.get("fold_mae"),
+            "best_hyperparameters": study.best_params,
+            "completed_trials": len(completed_trials),
+            "best_trial_fold_trees": best_attrs.get("fold_trees"),
+            "best_trial_early_stopping_folds": best_attrs.get(
+                "early_stopping_folds"
+            ),
+            "final_model_trees": final_trees,
+            "final_model_early_stopping": bool(final_stopped_early),
+            "search_time_s": search_time,
+            "final_fit_time_s": final_fit_time,
+            "features": list(X_train.columns),
+        })
 
 
 if __name__ == "__main__":

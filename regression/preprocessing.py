@@ -3,9 +3,17 @@ import pandas as pd
 from pathlib import Path
 
 try:
-    from .features import add_days_since_day0, create_regression_features
+    from .features import (
+        add_day_of_booking,
+        add_days_since_day0,
+        create_regression_features,
+    )
 except ImportError:
-    from features import add_days_since_day0, create_regression_features
+    from features import (
+        add_day_of_booking,
+        add_days_since_day0,
+        create_regression_features,
+    )
 
 
 # Columns that must not be used to predict ADR at booking time
@@ -65,7 +73,13 @@ if __name__ == "__main__":
         (
             "H2_cleaned3.csv",
             "H2_regression_without_duplicates.csv",
-            ["TotalGuests", "IsFamilyBooking"],
+            [
+                "TotalGuests",
+                "IsFamilyBooking",
+                "TotalNights",
+                "ArrivalDateWeekNumber",
+                "DistributionChannel",
+            ],
             True,
         )
     ]
@@ -89,8 +103,6 @@ if __name__ == "__main__":
         print(f"\n===== {output_name} =====")
         print("Total rows:", len(regression_df))
         print("Total columns:", regression_df.shape[1])
-        print("Zero-night bookings:",
-              (regression_df["TotalNights"] == 0).sum())
 
         print("New features:",
               [feature for feature in
@@ -106,6 +118,8 @@ if __name__ == "__main__":
     filtered_df = filter_no_duplicates_dataset(no_duplicates_df)
     # Replace ArrivalDateYear/Month/DayOfMonth with DaysSinceDay0
     filtered_df = add_days_since_day0(filtered_df)
+    # Booking day on the same scale: DayofBooking = DaysSinceDay0 - LeadTime
+    filtered_df = add_day_of_booking(filtered_df)
     filtered_df.to_csv(no_duplicates_path, index=False)
 
     print("\n===== Requested no-duplicates filters =====")
