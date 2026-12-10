@@ -56,6 +56,34 @@ def filter_no_duplicates_dataset(df):
     return df.loc[(df["ADR"] > 10) & (df["Adults"] != 0)].copy()
 
 
+def build_versioned_regression_dataset(
+    input_path: Path,
+    output_path: Path,
+    excluded_columns=None,
+    drop_duplicates: bool = True,
+):
+    """Build a versioned leakage-free regression dataset without overwriting originals.
+
+    Preserves missing ``Children`` values for in-pipeline ``SimpleImputer``.
+    """
+    excluded_columns = (
+        ["TotalGuests", "IsFamilyBooking"]
+        if excluded_columns is None
+        else list(excluded_columns)
+    )
+    df = pd.read_csv(input_path)
+    regression_df = prepare_regression_data(
+        df,
+        excluded_columns=excluded_columns,
+        drop_duplicates=drop_duplicates,
+    )
+    filtered_df = filter_no_duplicates_dataset(regression_df)
+    filtered_df = add_days_since_day0(filtered_df)
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    filtered_df.to_csv(output_path, index=False)
+    return filtered_df
+
+
 if __name__ == "__main__":
 
     project_dir = Path(__file__).resolve().parent.parent
