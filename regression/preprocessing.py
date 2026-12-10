@@ -65,7 +65,7 @@ if __name__ == "__main__":
         (
             "H2_cleaned3.csv",
             "H2_regression_without_duplicates.csv",
-            ["TotalGuests", "IsFamilyBooking"],
+            ["TotalGuests", "IsFamilyBooking", "Country"],
             True,
         )
     ]
