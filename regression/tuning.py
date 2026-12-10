@@ -9,6 +9,7 @@ if str(CURRENT_DIR) not in sys.path:
     sys.path.append(str(CURRENT_DIR))
 
 import optuna
+import pandas as pd
 from sklearn.model_selection import KFold, cross_val_score
 
 from models import (
@@ -17,7 +18,8 @@ from models import (
     get_regression_models,
     suggest_regression_parameters,
 )
-from workflow import ARTIFACT_DIR, get_model_artifact_path, load_training_data
+from splitting import make_split_bundle
+from workflow import ARTIFACT_DIR, DATASET_PATH, get_model_artifact_path, load_training_data
 
 N_TRIALS = 5
 # Random Forest got worse after 5 trials (MAE 8.0 -> 11.35), so it gets more.
@@ -45,10 +47,37 @@ def main():
         metavar="MODEL",
         help='Models to tune, e.g. --models "Random Forest" (default: all).',
     )
+    parser.add_argument(
+        "--split-strategy",
+        choices=("random", "group", "chronological"),
+        default="random",
+        help="Splitting strategy for Optuna CV (default: random).",
+    )
+    parser.add_argument(
+        "--dataset",
+        type=Path,
+        default=None,
+        help="Optional CSV path (defaults to workflow DATASET_PATH for random, or H2_regression_v2.csv when specified).",
+    )
     args = parser.parse_args()
 
-    X_train, y_train = load_training_data()
-    hyperparameters_path = ARTIFACT_DIR / "tuned" / "best_hyperparameters.json"
+    if args.split_strategy == "random" and args.dataset is None:
+        X_train, y_train = load_training_data()
+        cv_splitter = CROSS_VALIDATION
+        tuned_dir = ARTIFACT_DIR / "tuned"
+    else:
+        dataset_path = args.dataset or (
+            DATASET_PATH.parent / "H2_regression_v2.csv"
+        )
+        df = pd.read_csv(dataset_path)
+        bundle = make_split_bundle(
+            df, strategy=args.split_strategy, test_size=0.2, n_splits=5, random_state=42
+        )
+        X_train, y_train = bundle.X_train, bundle.y_train
+        cv_splitter = bundle.cv_folds
+        tuned_dir = ARTIFACT_DIR / "v2" / f"tuned_{args.split_strategy}"
+
+    hyperparameters_path = tuned_dir / "best_hyperparameters.json"
     hyperparameters_path.parent.mkdir(parents=True, exist_ok=True)
     # Keep the saved settings of models that are not re-tuned in this run
     best_hyperparameters = (
@@ -58,7 +87,7 @@ def main():
 
     for model_name in args.models:
         n_trials = TRIALS_PER_MODEL.get(model_name, N_TRIALS)
-        print(f"\nTuning {model_name} ({n_trials} trials)...", flush=True)
+        print(f"\nTuning {model_name} ({n_trials} trials, split={args.split_strategy})...", flush=True)
 
         def objective(trial):
             parameters = suggest_regression_parameters(trial, model_name)
@@ -68,7 +97,7 @@ def main():
                 pipeline,
                 X_train,
                 y_train,
-                cv=CROSS_VALIDATION,
+                cv=cv_splitter,
                 scoring="neg_mean_absolute_error",
             )
             return -scores.mean()
@@ -85,7 +114,7 @@ def main():
             timeout=TIMEOUT_PER_MODEL_S.get(model_name),
             show_progress_bar=True,
         )
-        trials_path = ARTIFACT_DIR / "tuned" / (
+        trials_path = tuned_dir / (
             model_name.lower().replace(" ", "_") + "_optuna_trials.csv"
         )
         study.trials_dataframe().to_csv(trials_path, index=False)
@@ -96,7 +125,7 @@ def main():
             encoding="utf-8",
         )
         print(
-            f"\n===== {model_name} (Optuna 5-Fold CV) =====\n"
+            f"\n===== {model_name} (Optuna 5-Fold {args.split_strategy} CV) =====\n"
             f"Best MAE: {study.best_value:.2f}\n"
             f"Best hyperparameters: {study.best_params}\n"
             f"Saved best hyperparameters to: {hyperparameters_path}"
@@ -106,7 +135,11 @@ def main():
         pipeline = build_regression_pipeline(X_train, model=best_model)
         pipeline.fit(X_train, y_train)
 
-        artifact_path = get_model_artifact_path("tuned", model_name)
+        artifact_path = (
+            get_model_artifact_path("tuned", model_name)
+            if args.split_strategy == "random" and args.dataset is None
+            else tuned_dir / (model_name.lower().replace(" ", "_") + ".joblib")
+        )
         artifact_path.parent.mkdir(parents=True, exist_ok=True)
         dump(pipeline, artifact_path)
         print(f"Saved tuned model to: {artifact_path}")
