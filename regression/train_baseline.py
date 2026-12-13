@@ -78,7 +78,7 @@ def main():
         row = {
             "model": model_name,
             "stage": "baseline",
-            "data_version": DATA_VERSION,
+            "data_version": "after duplicate fix + DaysSinceDay0 - Country",
             "preprocessing": (
                 "numeric: median + StandardScaler; "
                 "categorical: most frequent + OneHotEncoder"
@@ -102,7 +102,7 @@ def main():
     if RESULTS_PATH.exists():
         previous_results = pd.read_csv(RESULTS_PATH)
         previous_results = previous_results[
-            previous_results["data_version"] != DATA_VERSION
+            previous_results["data_version"] != "after duplicate fix + DaysSinceDay0 - Country"
         ]
         current_results = pd.concat(
             [previous_results, current_results],

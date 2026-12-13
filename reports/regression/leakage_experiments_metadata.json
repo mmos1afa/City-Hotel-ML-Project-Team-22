@@ -1,0 +1,123 @@
+{
+  "E1": {
+    "strategy": "random",
+    "train_samples": 40428,
+    "test_samples": 10107,
+    "n_splits": 5,
+    "random_state": 42,
+    "dropped_columns": [],
+    "n_features": 23
+  },
+  "E2": {
+    "strategy": "group",
+    "train_samples": 40468,
+    "test_samples": 10067,
+    "train_unique_groups": 33963,
+    "test_unique_groups": 8491,
+    "train_test_group_overlap": 0,
+    "n_splits": 5,
+    "random_state": 42,
+    "dropped_columns": [],
+    "n_features": 23,
+    "group_summary": {
+      "proxy_group_columns": [
+        "DaysSinceDay0",
+        "LeadTime",
+        "Agent",
+        "Company",
+        "MarketSegment",
+        "DistributionChannel",
+        "CustomerType",
+        "TotalNights"
+      ],
+      "total_rows": 50535,
+      "unique_groups": 42454,
+      "singleton_groups": 36763,
+      "multi_booking_groups": 5691,
+      "rows_in_multi_booking_groups": 13772,
+      "pct_rows_in_multi_booking_groups": 27.25,
+      "size_distribution": {
+        "size_1": 36763,
+        "size_2": 4489,
+        "size_3_to_5": 1063,
+        "size_6_to_10": 118,
+        "size_gt_10": 21,
+        "max_group_size": 31
+      },
+      "pct_multi_groups_identical_adr": 30.21
+    }
+  },
+  "E3": {
+    "strategy": "chronological",
+    "chronological_column": "DayOfBooking = DaysSinceDay0 - LeadTime",
+    "train_samples": 40336,
+    "test_samples": 10199,
+    "train_start_date": "2014-10-17",
+    "train_end_date": "2017-02-01",
+    "test_start_date": "2017-02-02",
+    "test_end_date": "2017-08-30",
+    "n_splits": 5,
+    "cv_folds": [
+      {
+        "fold": 1,
+        "train_samples": 6708,
+        "val_samples": 6700,
+        "train_start": "2014-10-17",
+        "train_end": "2015-12-06",
+        "val_start": "2015-12-07",
+        "val_end": "2016-02-15"
+      },
+      {
+        "fold": 2,
+        "train_samples": 13408,
+        "val_samples": 6697,
+        "train_start": "2014-10-17",
+        "train_end": "2016-02-15",
+        "val_start": "2016-02-16",
+        "val_end": "2016-05-01"
+      },
+      {
+        "fold": 3,
+        "train_samples": 20105,
+        "val_samples": 6723,
+        "train_start": "2014-10-17",
+        "train_end": "2016-05-01",
+        "val_start": "2016-05-02",
+        "val_end": "2016-08-22"
+      },
+      {
+        "fold": 4,
+        "train_samples": 26828,
+        "val_samples": 6767,
+        "train_start": "2014-10-17",
+        "train_end": "2016-08-22",
+        "val_start": "2016-08-23",
+        "val_end": "2016-11-23"
+      },
+      {
+        "fold": 5,
+        "train_samples": 33595,
+        "val_samples": 6741,
+        "train_start": "2014-10-17",
+        "train_end": "2016-11-23",
+        "val_start": "2016-11-24",
+        "val_end": "2017-02-01"
+      }
+    ],
+    "dropped_columns": [],
+    "n_features": 23
+  },
+  "E4": {
+    "strategy": "random",
+    "train_samples": 40428,
+    "test_samples": 10107,
+    "n_splits": 5,
+    "random_state": 42,
+    "dropped_columns": [
+      "TotalOfSpecialRequests",
+      "RequiredCarParkingSpaces",
+      "Country"
+    ],
+    "n_features": 20
+  }
+}
