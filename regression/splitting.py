@@ -114,22 +114,20 @@ def make_chronological_cv_folds(
     if not np.all(days[:-1] <= days[1:]):
         raise ValueError("day_of_booking must be sorted in non-decreasing order.")
 
-    unique_days = np.unique(days)
+    unique_days, day_starts = np.unique(days, return_index=True)
+    if n_splits < 1 or len(unique_days) < n_splits + 1:
+        raise ValueError("Chronological CV needs at least one more unique booking day than validation folds.")
     # Partition rows into n_splits + 1 contiguous chunks aligned to unique day boundaries
     total = len(days)
     boundaries: list[int] = []
+    previous_day = 0
     for k in range(1, n_splits + 1):
         target_idx = int(round(total * k / (n_splits + 1)))
-        # Snap to the start of the day at target_idx so no day is split across folds
-        boundary_day = days[min(target_idx, total - 1)]
-        boundary_pos = int(np.searchsorted(days, boundary_day, side="left"))
-        if boundaries and boundary_pos <= boundaries[-1]:
-            # Advance to the next distinct day if needed
-            next_day_idx = int(np.searchsorted(unique_days, boundary_day, side="right"))
-            if next_day_idx >= len(unique_days):
-                raise ValueError("Not enough unique booking days for chronological CV.")
-            boundary_pos = int(np.searchsorted(days, unique_days[next_day_idx], side="left"))
-        boundaries.append(boundary_pos)
+        target_day = int(np.searchsorted(day_starts, min(target_idx, total - 1), side="right") - 1)
+        # Keep an initial training day and reserve enough days for every remaining fold.
+        last_boundary_day = len(unique_days) - (n_splits - k) - 1
+        previous_day = min(max(target_day, previous_day + 1), last_boundary_day)
+        boundaries.append(int(day_starts[previous_day]))
 
     folds: list[tuple[np.ndarray, np.ndarray]] = []
     fold_info: list[dict[str, Any]] = []

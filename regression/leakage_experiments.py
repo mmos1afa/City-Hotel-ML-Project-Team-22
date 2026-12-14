@@ -30,9 +30,8 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from regression.blend_model import normalize_weights
-from regression.blending import BLEND_MODELS, DEFAULT_WEIGHTS, calculate_fold_metrics
-from regression.models import build_regression_model, build_regression_pipeline, get_regression_models
+from regression.blending import BLEND_MODELS, DEFAULT_WEIGHTS, calculate_fold_metrics, normalize_weights
+from regression.models import build_regression_pipeline, get_regression_models
 from regression.splitting import (
     ABLATED_UNCERTAIN_COLUMNS,
     SplitBundle,
@@ -194,7 +193,7 @@ def evaluate_fixed_models_on_bundle(
                 name.lower().replace(" ", "_"),
                 build_regression_pipeline(
                     bundle.X_train,
-                    model=build_regression_model(name, models[name].get_params()),
+                    model=clone(models[name]),
                 ),
             )
             for name in BLEND_MODELS

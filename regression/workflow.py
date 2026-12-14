@@ -1,10 +1,10 @@
+import json
 from hashlib import sha256
 from pathlib import Path
 
 import pandas as pd
 from sklearn.model_selection import train_test_split
 
-from regression.blend_model import RF_XGBOOST_ARTIFACT, RF_XGBOOST_NAME
 from regression.splitting import make_split_bundle
 
 REGRESSION_DIR = Path(__file__).resolve().parent
@@ -23,6 +23,11 @@ RANDOM_STATE = 42
 TEST_SIZE = 0.2
 N_SPLITS = 5
 SPLIT_STRATEGIES = ("random", "group", "chronological")
+BEST_PARAMETERS_NAME = "best_hyperparameters.json"
+BLEND_ARTIFACT = "voting_regressor.joblib"
+BLEND_REPORT = "blending_validation_results.json"
+HYBRID_ARTIFACT = "hybrid_model.joblib"
+HYBRID_REPORT = "hybrid_validation.json"
 
 
 def _load_split():
@@ -91,13 +96,21 @@ def get_model_dir(workflow_name, split_strategy="random", dataset=None):
 
 
 def model_artifact_filename(model_name):
-    if model_name == RF_XGBOOST_NAME:
-        return RF_XGBOOST_ARTIFACT
     return model_name.lower().replace(" ", "_") + ".joblib"
 
 
 def get_model_artifact_path(workflow_name, model_name, split_strategy="random", dataset=None):
     return get_model_dir(workflow_name, split_strategy, dataset) / model_artifact_filename(model_name)
+
+
+def load_best_parameters(model_dir, model_names):
+    """Read the settings Optuna saved for the given models."""
+    path = model_dir / BEST_PARAMETERS_NAME
+    saved = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+    missing = [name for name in model_names if name not in saved]
+    if missing:
+        raise ValueError(f"Run regression.tuning first: no saved settings for {', '.join(missing)} in {path}.")
+    return {name: saved[name] for name in model_names}
 
 
 def get_baseline_report(split_strategy, dataset):

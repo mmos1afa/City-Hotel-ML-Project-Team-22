@@ -2,34 +2,44 @@
 
 ## ADR regression
 
-The Random Forest + XGBoost baseline blend uses equal weights. The tuned blend
-uses the saved Optuna settings and selects the weights by mean validation MAE
-over a 5-percentage-point grid on the training folds. The default split is random.
-Use `--split-strategy chronological` for the forward-in-time experiment.
-
-Run the full comparison on the versioned dataset after preparing it with the
-commands in the [regression report](reports/regression/rf_xgboost_blend_comparison.md).
+Run these from the project root, in this order.
 
 ```powershell
-$dataset = 'data/cleaned/H2_regression_v2.csv'
-python -m regression.train_baseline --dataset $dataset
-python -m regression.tuning --dataset $dataset
-python -m regression.blending --dataset $dataset --stage both --ensemble three --reuse-trained
-python -m regression.evaluation --dataset $dataset
+python -m regression.train_baseline   # 1. 5-fold CV of every model, baseline settings
+python -m regression.tuning           # 2. Optuna: Linear Regression 10 trials, tree models 30 each
+python -m regression.blending         # 3. blend Random Forest 2, Gradient Boosting 1, XGBoost 1
+python -m regression.hybrid_model     # 4. XGBoost (best settings) + baseline Random Forest on its errors
+python -m regression.evaluation       # 5. blend vs hybrid on the test split, with an MAE graph
 ```
 
-Use `--models "RF + XGBoost Blend"` with either training command to train only
-that stage's pair. The tuned command reads saved individual tuning results.
-With saved individual models and settings, `regression.blending --stage both
---reuse-trained` validates and saves both pairs and both three-model blends.
-The blending command's optional `--weights RF GB XGB` applies to the tuned
-three-model blend.
+To see test scores (run the matching training step first):
 
-Load `rf_xgboost_blend.joblib` with `joblib.load(path)` and call `.predict(X)`.
-The saved model contains each fitted preprocessing pipeline and regressor.
-Selected weights and CV metrics are in `rf_xgboost_blend_validation.json`
-beside each model. The earlier residual benchmark remains available for
-historical comparison. [Archived benchmark](reports/regression/hybrid_comparison.md)
+```powershell
+python -m regression.evaluation --models baseline   # after train_baseline
+python -m regression.evaluation --models tuned      # after tuning
+python -m regression.evaluation --models blend      # after blending
+python -m regression.evaluation --models hybrid     # after hybrid_model
+python -m regression.evaluation --models baseline tuned blend hybrid
+```
+
+| Result | File |
+|---|---|
+| Baseline CV scores | `reports/regression/baseline_cv_results.csv` |
+| Best hyperparameters | `artifacts/regression/tuned/best_hyperparameters.json` |
+| All Optuna trials | `artifacts/regression/tuned/optuna_results.csv` |
+| Blend CV scores | `artifacts/regression/tuned/blending_validation_results.json` |
+| Hybrid CV scores | `artifacts/regression/tuned/hybrid_validation.json` |
+| Test scores | `outputs/regression/random_hybrid_vs_ensemble.csv` |
+| MAE graph | `outputs/regression/random_hybrid_vs_ensemble_mae.png` |
+
+No model uses early stopping. Step 2 takes several hours; use
+`--max-trials 2` for a quick check (it overwrites the saved settings), or `--models "XGBoost"` to tune one model.
+Every script also accepts `--split-strategy` and `--dataset`.
+
+Older results are in the
+[residual hybrid benchmark](reports/regression/xgboost_rf_residual_comparison.md),
+[two-model blend report](reports/regression/rf_xgboost_blend_comparison.md) and
+[Linear Regression residual report](reports/regression/hybrid_comparison.md).
 
 University CSE382 machine learning project for City Hotel booking data.
 

@@ -9,15 +9,13 @@ if str(PROJECT_ROOT) not in sys.path:
 from joblib import load
 from sklearn.ensemble import VotingRegressor
 
-from regression.blend_model import FittedPredictionBlend
+from regression.blending import FittedPredictionBlend
+from regression.hybrid_model import XGBoostRFResidualRegressor
 from regression.workflow import ARTIFACT_DIR
 
 
 def describe(path):
     print(f"\n========== {path} ==========")
-    # Register the legacy sklearn wrapper module name before opening older jobs.
-    import regression.models
-
     try:
         pipeline = load(path)
     except (AttributeError, ModuleNotFoundError, ValueError) as error:
@@ -30,6 +28,12 @@ def describe(path):
     if isinstance(pipeline, VotingRegressor):
         print(f"VotingRegressor components {list(pipeline.named_estimators_)}")
         print(f"Weights {pipeline.weights}")
+        return
+
+    if isinstance(pipeline, XGBoostRFResidualRegressor):
+        trees = pipeline.xgboost_pipeline_.named_steps["model"].get_booster().num_boosted_rounds()
+        print(f"XGBoost ADR pipeline with {trees} trees")
+        print(f"Random Forest residual pipeline trained on {pipeline.residual_rows_}/{pipeline.training_rows_} rows")
         return
 
     for step_name, step in pipeline.named_steps.items():

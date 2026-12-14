@@ -15,8 +15,7 @@ from sklearn.dummy import DummyRegressor
 
 from sklearn.ensemble import VotingRegressor
 
-from regression.blend_model import normalize_weights
-from regression.blending import calculate_fold_metrics
+from regression.blending import calculate_fold_metrics, normalize_weights
 class VotingRegressorTests(unittest.TestCase):
     def setUp(self):
         self.X = np.zeros((4, 2))
@@ -25,7 +24,7 @@ class VotingRegressorTests(unittest.TestCase):
             for value in (10, 20, 60)
         ]
 
-    def create_voting_regressor(self, weights=None):
+    def create_voting_regressor(self, weights=(2, 1, 1)):
         estimators = [
             (f"model_{index}", model)
             for index, model in enumerate(self.models)
@@ -35,9 +34,12 @@ class VotingRegressorTests(unittest.TestCase):
             weights=normalize_weights(weights),
         ).fit(self.X, np.zeros(4))
 
-    def test_equal_average(self):
-        regressor = self.create_voting_regressor()
-        np.testing.assert_allclose(regressor.predict(self.X), [30] * 4)
+    def test_default_weights_are_2_1_1(self):
+        regressor = VotingRegressor(
+            estimators=[(f"model_{i}", model) for i, model in enumerate(self.models)],
+            weights=normalize_weights(),
+        ).fit(self.X, np.zeros(4))
+        np.testing.assert_allclose(regressor.predict(self.X), [25] * 4)
 
     def test_custom_weights(self):
         regressor = self.create_voting_regressor([2, 1, 1])
