@@ -1,3 +1,6 @@
+import sys
+from pathlib import Path
+
 from sklearn.base import BaseEstimator, RegressorMixin
 from sklearn.compose import ColumnTransformer
 from sklearn.model_selection import train_test_split
@@ -8,6 +11,14 @@ from sklearn.linear_model import LinearRegression
 from sklearn.ensemble import GradientBoostingRegressor, RandomForestRegressor
 from sklearn.neural_network import MLPRegressor
 from xgboost import XGBRegressor
+
+# Older joblib artifacts import this file as the top-level "models" module.
+if not __package__:
+    project_root = str(Path(__file__).resolve().parent.parent)
+    if project_root not in sys.path:
+        sys.path.insert(0, project_root)
+else:
+    sys.modules.setdefault("models", sys.modules[__name__])
 
 # Upper limit on trees for the tree models; early stopping can use fewer.
 MAX_TREES = 700
@@ -148,8 +159,8 @@ def suggest_regression_parameters(trial, model_name):
 def build_regression_model(model_name, parameters=None, early_stopping=True):
     """Build a model; early_stopping only affects Gradient Boosting and XGBoost.
 
-    Tuning, the tuned models and blending use early stopping. Baselines pass
-    early_stopping=False so they stay identical to earlier baseline runs.
+    Random-split tuning and blending use early stopping. Baselines and
+    chronological boosting runs pass early_stopping=False.
     """
     parameters = parameters or {}
     if model_name == "Linear Regression":
@@ -231,6 +242,15 @@ def get_baseline_regression_models():
     return models
 
 
+def build_tuned_regression_model(model_name, parameters, split_strategy):
+    """Use the CV-selected tree budget for chronological training."""
+    # The existing early-stopping implementations take a shuffled holdout.
+    # Chronological searches select n_estimators in the expanding CV folds.
+    return build_regression_model(
+        model_name, parameters, early_stopping=split_strategy != "chronological"
+    )
+
+
 def build_regression_pipeline(X_train, model=None):
     """
     Builds a full ML pipeline with preprocessing and an baseline regressor.
@@ -240,7 +260,7 @@ def build_regression_pipeline(X_train, model=None):
         model = LinearRegression()
 
     num_cols = X_train.select_dtypes(include=['int64', 'float64']).columns.tolist()
-    cat_cols = X_train.select_dtypes(include=['object', 'category']).columns.tolist()
+    cat_cols = X_train.select_dtypes(include=['object', 'category', 'string']).columns.tolist()
 
     num_pipeline = Pipeline([
         ('imputer', SimpleImputer(strategy='median')),

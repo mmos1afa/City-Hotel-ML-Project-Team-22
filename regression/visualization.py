@@ -1,7 +1,49 @@
+from matplotlib.backends.backend_agg import FigureCanvasAgg
+from matplotlib.figure import Figure
 import matplotlib.pyplot as plt
+import numpy as np
 import pandas as pd
 
+from regression.blend_model import RF_XGBOOST_NAME
 from regression.workflow import ARTIFACT_DIR, DATASET_PATH
+
+
+def plot_regression_comparison(results, monthly_errors, output_dir, prefix):
+    """Save test metrics and booking-month prediction bias for all models."""
+    names = results["Model"]
+    colors = ["#007f73" if name.startswith(RF_XGBOOST_NAME) else "#526b85" for name in names]
+    position = np.arange(len(names))
+    figure = Figure(figsize=(11, max(5, 0.4 * len(names))), layout="constrained")
+    FigureCanvasAgg(figure)
+    axes = figure.subplots(1, 4, sharey=True)
+    for axis, metric, label in zip(
+        axes, ("MAE", "RMSE", "R2", "Mean Error"), ("MAE", "RMSE", "R²", "Mean error")
+    ):
+        axis.barh(position, results[metric], color=colors)
+        axis.set_xlabel(label)
+        axis.axvline(0, color="#222222", linewidth=0.8)
+        axis.grid(axis="x", alpha=0.25)
+    axes[0].set_yticks(position, names)
+    axes[0].invert_yaxis()
+    figure.suptitle(f"{prefix.split('_')[0].title()} holdout performance")
+    figure.savefig(output_dir / f"{prefix}_comparison.png", dpi=150)
+
+    if monthly_errors.empty:
+        return
+    figure = Figure(figsize=(11, 6), layout="constrained")
+    FigureCanvasAgg(figure)
+    axis = figure.subplots()
+    months = monthly_errors.index.to_timestamp()
+    for name in monthly_errors:
+        highlight = name.startswith(RF_XGBOOST_NAME)
+        axis.plot(months, monthly_errors[name], label=name,
+                  linewidth=2.5 if highlight else 1, alpha=1 if highlight else 0.65)
+    axis.axhline(0, color="#222222", linewidth=0.8)
+    axis.set(xlabel="Booking month", ylabel="Mean predicted ADR − actual ADR")
+    axis.grid(alpha=0.25)
+    axis.legend(loc="upper left", bbox_to_anchor=(1, 1), frameon=False)
+    axis.tick_params(axis="x", labelrotation=30)
+    figure.savefig(output_dir / f"{prefix}_monthly_mean_error.png", dpi=150)
 
 
 def plot_adr_outliers():

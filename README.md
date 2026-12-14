@@ -1,31 +1,39 @@
 # City-Hotel-ML-Project-Team-23
 
-Regression prediction blending is available for Random Forest, Gradient Boosting,
-and XGBoost. Tune the models, then run a 5-fold cross-validation blend on the
-training split:
+## ADR regression
+
+The Random Forest + XGBoost baseline blend uses equal weights. The tuned blend
+uses the saved Optuna settings and selects the weights by mean validation MAE
+over a 5-percentage-point grid on the training folds. The default split is random.
+Use `--split-strategy chronological` for the forward-in-time experiment.
+
+Run the full comparison on the versioned dataset after preparing it with the
+commands in the [regression report](reports/regression/rf_xgboost_blend_comparison.md).
 
 ```powershell
-python -m regression.tuning
-python -m regression.blending
+$dataset = 'data/cleaned/H2_regression_v2.csv'
+python -m regression.train_baseline --dataset $dataset
+python -m regression.tuning --dataset $dataset
+python -m regression.blending --dataset $dataset --stage both --ensemble three --reuse-trained
+python -m regression.evaluation --dataset $dataset
 ```
 
-The validation run does not read the held-out test split. It reports the mean
-and standard deviation of each fold's MAE, RMSE, and R2 for each model and the
-blend. It saves the validation report to
-`artifacts/regression/tuned/blending_validation_results.json` and the fitted
-VotingRegressor to `artifacts/regression/tuned/voting_regressor.joblib` for
-inference.
+Use `--models "RF + XGBoost Blend"` with either training command to train only
+that stage's pair. The tuned command reads saved individual tuning results.
+With saved individual models and settings, `regression.blending --stage both
+--reuse-trained` validates and saves both pairs and both three-model blends.
+The blending command's optional `--weights RF GB XGB` applies to the tuned
+three-model blend.
 
-Optional weights follow the order Random Forest, Gradient Boosting, XGBoost and
-are normalized to sum to one: `python -m regression.blending --weights 2 1 1`.
-If you try multiple weight settings and choose one based on these validation
-scores, the validation folds have become part of weight selection; do not treat
-that VotingRegressor score as an independent estimate. Reserve the held-out
-test split for one final evaluation.
+Load `rf_xgboost_blend.joblib` with `joblib.load(path)` and call `.predict(X)`.
+The saved model contains each fitted preprocessing pipeline and regressor.
+Selected weights and CV metrics are in `rf_xgboost_blend_validation.json`
+beside each model. The earlier residual benchmark remains available for
+historical comparison. [Archived benchmark](reports/regression/hybrid_comparison.md)
 
 University CSE382 machine learning project for City Hotel booking data.
-This repository is a skeleton only: no data loading, cleaning, preprocessing,
-training, evaluation, or plotting has been implemented.
+
+## Clustering scaffold
 
 ```text
 City-Hotel-ML-Project-Team-23/
@@ -55,8 +63,8 @@ City-Hotel-ML-Project-Team-23/
 ```
 
 See [CLUSTERING_PLAN.md](CLUSTERING_PLAN.md) for the architecture, booking-time
-feature decisions, proposed functions, and milestones. Classification and regression
-are empty packages reserved for the other team members.
+feature decisions, proposed functions, and milestones. Classification is an empty
+package reserved for the other team members.
 
 `clean_data.py` is the one-time shared cleaning script placeholder, separate from
 clustering preprocessing. Its intended input is `data/precleaned/H2.csv` and output

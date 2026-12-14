@@ -18,8 +18,9 @@ from sklearn.ensemble import GradientBoostingRegressor
 from sklearn.model_selection import KFold, cross_val_score
 from xgboost import XGBRegressor
 
-from features import add_day_of_booking
-from models import (
+from regression.features import add_day_of_booking
+from regression.models import (
+    EarlyStoppingXGBRegressor,
     MAX_TREES,
     build_regression_model,
     build_regression_pipeline,
@@ -27,8 +28,7 @@ from models import (
     get_tree_count,
     suggest_regression_parameters,
 )
-from tuning import TRIALS_PER_MODEL, cross_validate_mae
-from xgb_early_stopping import EarlyStoppingXGBRegressor
+from regression.tuning import TRIALS_PER_MODEL, cross_validate_mae
 
 
 def make_data(rows=600, seed=0):
@@ -178,10 +178,9 @@ class EarlyStoppingTests(unittest.TestCase):
             data_path = Path(directory) / "X.pkl"
             dump(pipeline, model_path)
             X.head(3).to_pickle(data_path)
-            # evaluation.py style (regression/ on sys.path) and
-            # blending.py style (project root on sys.path, regression.models imported)
+            # Exercise the legacy script import and the package import.
             for setup in (
-                f"sys.path.append({str(REGRESSION_DIR)!r})",
+                f"sys.path.append({str(REGRESSION_DIR)!r}); import models",
                 f"sys.path.insert(0, {str(PROJECT_DIR)!r}); import regression.models",
             ):
                 code = (
@@ -190,11 +189,12 @@ class EarlyStoppingTests(unittest.TestCase):
                     f"m = joblib.load({str(model_path)!r})\n"
                     f"print([float(v) for v in m.predict(pd.read_pickle({str(data_path)!r}))])"
                 )
-                output = subprocess.run(
+                result = subprocess.run(
                     [sys.executable, "-c", code], capture_output=True, text=True,
-                    check=True, cwd=directory,
-                ).stdout
-                np.testing.assert_allclose(eval(output), expected, rtol=1e-6)
+                    cwd=directory,
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                np.testing.assert_allclose(eval(result.stdout), expected, rtol=1e-6)
 
 
 if __name__ == "__main__":

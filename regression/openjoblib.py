@@ -1,21 +1,35 @@
+import argparse
 import sys
 from pathlib import Path
 
-CURRENT_DIR = Path(__file__).resolve().parent
-if str(CURRENT_DIR) not in sys.path:
-    sys.path.append(str(CURRENT_DIR))
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
 
 from joblib import load
+from sklearn.ensemble import VotingRegressor
 
-ARTIFACT_DIR = CURRENT_DIR.parent / "artifacts" / "regression"
+from regression.blend_model import FittedPredictionBlend
+from regression.workflow import ARTIFACT_DIR
 
 
 def describe(path):
-    print(f"\n========== {path.relative_to(ARTIFACT_DIR)} ==========")
+    print(f"\n========== {path} ==========")
+    # Register the legacy sklearn wrapper module name before opening older jobs.
+    import regression.models
+
     try:
         pipeline = load(path)
-    except (ModuleNotFoundError, ValueError) as error:
+    except (AttributeError, ModuleNotFoundError, ValueError) as error:
         print(f"Could not load model: {error}")
+        return
+
+    if isinstance(pipeline, FittedPredictionBlend):
+        print("Blend weights", dict(zip((name for name, _ in pipeline.estimators), pipeline.weights)))
+        return
+    if isinstance(pipeline, VotingRegressor):
+        print(f"VotingRegressor components {list(pipeline.named_estimators_)}")
+        print(f"Weights {pipeline.weights}")
         return
 
     for step_name, step in pipeline.named_steps.items():
@@ -35,7 +49,9 @@ def describe(path):
 
 
 if __name__ == "__main__":
-    joblib_paths = sorted(ARTIFACT_DIR.rglob("*.joblib"))
+    parser = argparse.ArgumentParser(description="Inspect saved regression pipelines and voting weights.")
+    parser.add_argument("paths", nargs="*", type=Path)
+    joblib_paths = parser.parse_args().paths or sorted(ARTIFACT_DIR.rglob("*.joblib"))
     if not joblib_paths:
         raise FileNotFoundError(f"No .joblib model files found under: {ARTIFACT_DIR}")
 

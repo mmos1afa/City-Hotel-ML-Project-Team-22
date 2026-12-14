@@ -1,115 +1,92 @@
+import argparse
+import json
 import sys
 from pathlib import Path
-from joblib import dump
-import json
+
 import pandas as pd
+from joblib import dump
 
-CURRENT_DIR = Path(__file__).resolve().parent
-if str(CURRENT_DIR) not in sys.path:
-    sys.path.append(str(CURRENT_DIR))
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
 
-from sklearn.model_selection import (
-    KFold,
-    cross_validate,
+from regression.blend_model import RF_XGBOOST_NAME
+from regression.blending import BlendTraining, score_validation_folds, summarize_scores, train_blend
+from regression.models import get_baseline_regression_models
+from regression.workflow import (
+    SPLIT_STRATEGIES,
+    get_baseline_report,
+    get_model_dir,
+    load_split_bundle,
+    model_artifact_filename,
 )
-
-from models import build_regression_pipeline, get_baseline_regression_models
-from workflow import get_model_artifact_path, load_training_data
-RESULTS_PATH = (
-    CURRENT_DIR.parent / "reports" / "regression" / "baseline_cv_results.csv"
-)
-# Rows with this label are replaced on rerun; change it for a new dataset version.
-DATA_VERSION = (
-    "5 features removed (TotalNights, TotalGuests, IsFamilyBooking, "
-    "ArrivalDateWeekNumber, DistributionChannel) + DayofBooking"
-)
-
-cross_validation = KFold(n_splits=5, shuffle=True, random_state=42)
-scoring = {
-    "MAE": "neg_mean_absolute_error",
-    "RMSE": "neg_root_mean_squared_error",
-    "R2": "r2",
-}
 
 
 def main():
-    X_train, y_train = load_training_data()
     models = get_baseline_regression_models()
-    results = []
-    for model_name, model in models.items():
-        pipeline = build_regression_pipeline(
-            X_train,
-            model=model,
-        )
-        cv_results = cross_validate(
-            pipeline,
-            X_train,
-            y_train,
-            cv=cross_validation,
-            scoring=scoring,
-        )
+    model_names = [*models, RF_XGBOOST_NAME]
+    parser = argparse.ArgumentParser(description="Train and cross-validate baseline regression models.")
+    parser.add_argument("--split-strategy", choices=SPLIT_STRATEGIES, default="random")
+    parser.add_argument("--dataset", type=Path)
+    parser.add_argument("--models", nargs="+", choices=model_names, default=model_names)
+    args = parser.parse_args()
 
-        print(f"\n===== {model_name} (Baseline 5-Fold CV) =====")
-        fold_scores = {}
-        for metric in ("MAE", "RMSE", "R2"):
-            scores = cv_results[f"test_{metric}"]
-            if metric in ("MAE", "RMSE"):
-                scores = -scores
-            fold_scores[metric] = scores
+    bundle = load_split_bundle(args.split_strategy, args.dataset)
+    X, y, folds = bundle.X_train, bundle.y_train, bundle.cv_folds
+    if args.split_strategy == "chronological":
+        models["MLP Regressor"].set_params(early_stopping=False)
 
-        for fold_index in range(cross_validation.n_splits):
-            print(
-                f"Fold {fold_index + 1}: "
-                f"MAE={fold_scores['MAE'][fold_index]:.2f}, "
-                f"RMSE={fold_scores['RMSE'][fold_index]:.2f}, "
-                f"R2={fold_scores['R2'][fold_index]:.4f}"
-            )
+    model_dir = get_model_dir("baseline", args.split_strategy, args.dataset)
+    model_dir.mkdir(parents=True, exist_ok=True)
+    results_path, data_version = get_baseline_report(args.split_strategy, args.dataset)
+    training = BlendTraining(X, y, folds)
 
-        print("CV summary:")
-        for metric, scores in fold_scores.items():
-            digits = 4 if metric == "R2" else 2
-            print(
-                f"{metric}: {scores.mean():.{digits}f} "
-                f"± {scores.std():.{digits}f}"
-            )
-        fit_times = cv_results["fit_time"]
-        print(f"Fit time per fold: {fit_times.mean():.2f} s")
-
+    rows = []
+    for name in args.models:
+        if name == RF_XGBOOST_NAME:
+            report = train_blend(training, "baseline", model_dir, args.split_strategy)
+            scores = report["blend"]
+            cv_time = report["cv_fit_time_s"]
+            fit_time = report["fit_time_s"]
+            parameters = {"weights": report["weights"]}
+        else:
+            model = models[name]
+            print(f"\n===== {name} Baseline ({len(folds)}-fold {args.split_strategy} CV) =====", flush=True)
+            predictions, times = training.validate(model)
+            scores = summarize_scores(score_validation_folds(y, folds, predictions))
+            cv_time = summarize_scores({"fit": times})["fit"]
+            pipeline, fit_time = training.fit_component(name, model, model_dir, reuse_trained=False)
+            artifact = model_dir / model_artifact_filename(name)
+            dump(pipeline, artifact)
+            print(f"Saved {artifact}", flush=True)
+            parameters = model.get_params()
+        print(f"CV MAE {scores['MAE']['mean']:.4f} +/- {scores['MAE']['std']:.4f}", flush=True)
         row = {
-            "model": model_name,
+            "model": name,
             "stage": "baseline",
-            "data_version": "after duplicate fix + DaysSinceDay0 - Country",
-            "preprocessing": (
-                "numeric: median + StandardScaler; "
-                "categorical: most frequent + OneHotEncoder"
-            ),
-            "features": ", ".join(X_train.columns),
-            "hyperparameters": json.dumps(model.get_params(), default=str),
-            "fit_time_mean_s": fit_times.mean(),
-            "fit_time_std_s": fit_times.std(),
+            "data_version": data_version,
+            "preprocessing": "numeric: median + StandardScaler; categorical: most frequent + OneHotEncoder",
+            "features": ", ".join(X.columns),
+            "hyperparameters": json.dumps(parameters, default=str),
+            "fit_time_mean_s": cv_time["mean"],
+            "fit_time_std_s": cv_time["std"],
+            "final_fit_time_s": fit_time,
         }
-        for metric, scores in fold_scores.items():
-            row[f"cv_{metric}_mean"] = scores.mean()
-            row[f"cv_{metric}_std"] = scores.std()
-        results.append(row)
-        pipeline.fit(X_train, y_train)
-        artifact_path = get_model_artifact_path("baseline", model_name)
-        artifact_path.parent.mkdir(parents=True, exist_ok=True)
-        dump(pipeline, artifact_path)
-        print(f"Saved baseline model to: {artifact_path}")
-    RESULTS_PATH.parent.mkdir(parents=True, exist_ok=True)
-    current_results = pd.DataFrame(results)
-    if RESULTS_PATH.exists():
-        previous_results = pd.read_csv(RESULTS_PATH)
-        previous_results = previous_results[
-            previous_results["data_version"] != "after duplicate fix + DaysSinceDay0 - Country"
-        ]
-        current_results = pd.concat(
-            [previous_results, current_results],
-            ignore_index=True,
-        )
-    current_results.to_csv(RESULTS_PATH, index=False)
-    print(f"\nSaved CV results to: {RESULTS_PATH}")
+        for metric, values in scores.items():
+            for statistic, value in values.items():
+                row[f"cv_{metric}_{statistic}"] = value
+        rows.append(row)
+
+    results_path.parent.mkdir(parents=True, exist_ok=True)
+    current = pd.DataFrame(rows)
+    if results_path.exists():
+        previous = pd.read_csv(results_path)
+        same_version = previous["data_version"] == data_version
+        keep = ~same_version | (previous["model"].isin(model_names) & ~previous["model"].isin(args.models))
+        current = pd.concat([previous.loc[keep], current], ignore_index=True)
+    current.to_csv(results_path, index=False)
+    print(f"\nSaved CV results to {results_path}")
+
 
 if __name__ == "__main__":
     main()

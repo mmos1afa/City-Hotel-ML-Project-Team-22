@@ -1,8 +1,11 @@
+from hashlib import sha256
 from pathlib import Path
 
 import pandas as pd
 from sklearn.model_selection import train_test_split
 
+from regression.blend_model import RF_XGBOOST_ARTIFACT, RF_XGBOOST_NAME
+from regression.splitting import make_split_bundle
 
 REGRESSION_DIR = Path(__file__).resolve().parent
 DATASET_PATH = (
@@ -12,8 +15,14 @@ DATASET_PATH = (
     / "H2_regression_without_duplicates.csv"
 )
 ARTIFACT_DIR = REGRESSION_DIR.parent / "artifacts" / "regression"
+OUTPUT_DIR = REGRESSION_DIR.parent / "outputs" / "regression"
+VERSIONED_DATASET_PATH = DATASET_PATH.with_name("H2_regression_v2.csv")
+LEGACY_BASELINE_REPORT = REGRESSION_DIR.parent / "reports" / "regression" / "baseline_cv_results.csv"
+LEGACY_BASELINE_VERSION = "after duplicate fix + DaysSinceDay0 - Country"
 RANDOM_STATE = 42
 TEST_SIZE = 0.2
+N_SPLITS = 5
+SPLIT_STRATEGIES = ("random", "group", "chronological")
 
 
 def _load_split():
@@ -42,6 +51,60 @@ def load_test_data():
     return X_test, y_test
 
 
-def get_model_artifact_path(workflow_name, model_name):
-    model_filename = model_name.lower().replace(" ", "_") + ".joblib"
-    return ARTIFACT_DIR / workflow_name / model_filename
+def resolve_dataset_path(split_strategy, dataset=None):
+    if dataset is not None:
+        return Path(dataset).resolve()
+    return DATASET_PATH if split_strategy == "random" else VERSIONED_DATASET_PATH
+
+
+def load_split_bundle(split_strategy, dataset=None):
+    dataset_path = resolve_dataset_path(split_strategy, dataset)
+    return make_split_bundle(
+        pd.read_csv(dataset_path),
+        strategy=split_strategy,
+        test_size=TEST_SIZE,
+        n_splits=N_SPLITS,
+        random_state=RANDOM_STATE,
+    )
+
+
+def get_run_dir(root, split_strategy, dataset=None):
+    """Keep artifacts and reports for each dataset and split together."""
+    dataset_path = resolve_dataset_path(split_strategy, dataset)
+    if dataset_path == DATASET_PATH:
+        return root if split_strategy == "random" else root / dataset_path.stem
+    if dataset_path == VERSIONED_DATASET_PATH:
+        return root / "v2"
+    with dataset_path.open("rb") as file:
+        dataset_id = sha256(file.read()).hexdigest()[:12]
+    return root / f"{dataset_path.stem}_{dataset_id}"
+
+
+def get_model_dir(workflow_name, split_strategy="random", dataset=None):
+    root = get_run_dir(ARTIFACT_DIR, split_strategy, dataset)
+    dirname = (
+        workflow_name
+        if root == ARTIFACT_DIR
+        else f"{workflow_name}_{split_strategy}"
+    )
+    return root / dirname
+
+
+def model_artifact_filename(model_name):
+    if model_name == RF_XGBOOST_NAME:
+        return RF_XGBOOST_ARTIFACT
+    return model_name.lower().replace(" ", "_") + ".joblib"
+
+
+def get_model_artifact_path(workflow_name, model_name, split_strategy="random", dataset=None):
+    return get_model_dir(workflow_name, split_strategy, dataset) / model_artifact_filename(model_name)
+
+
+def get_baseline_report(split_strategy, dataset):
+    dataset = resolve_dataset_path(split_strategy, dataset)
+    if split_strategy == "random" and dataset == DATASET_PATH:
+        return LEGACY_BASELINE_REPORT, LEGACY_BASELINE_VERSION
+    return (
+        get_run_dir(OUTPUT_DIR, split_strategy, dataset) / f"{split_strategy}_baseline_cv_results.csv",
+        dataset.stem,
+    )
