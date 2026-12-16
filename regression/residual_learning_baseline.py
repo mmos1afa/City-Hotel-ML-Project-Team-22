@@ -1,11 +1,17 @@
 """Compare the baseline residual hybrid and two standalone models on training data."""
 
+import sys
+from pathlib import Path
 from dataclasses import dataclass
 
 import numpy as np
 import pandas as pd
 from sklearn.base import clone
 from sklearn.model_selection import GroupKFold, KFold
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
 
 from regression.metrics import score_folds, summarize_scores
 from regression.models import build_regression_model, build_regression_pipeline

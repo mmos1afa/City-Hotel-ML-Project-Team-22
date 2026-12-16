@@ -1,10 +1,16 @@
 """Tune the residual Random Forest against combined ADR validation MAE."""
 
+import sys
+from pathlib import Path
 import json
 
 import optuna
 import pandas as pd
 from sklearn.metrics import mean_absolute_error
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
 
 from regression.metrics import score_folds
 from regression.residual_learning_baseline import (

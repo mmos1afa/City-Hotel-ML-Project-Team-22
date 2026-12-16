@@ -3,7 +3,13 @@
 Run: python -m regression.test_baseline
 """
 
+import sys
+from pathlib import Path
 from joblib import load
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
 
 from regression.metrics import make_test_results_table
 from regression.workflow import (
