@@ -8,33 +8,58 @@ Run these from the project root, in this order.
 python -m regression.train_baseline   # 1. 5-fold CV of every model, baseline settings
 python -m regression.tuning           # 2. Optuna: Linear Regression 10 trials, tree models 30 each
 python -m regression.blending         # 3. blend Random Forest 2, Gradient Boosting 1, XGBoost 1
-python -m regression.hybrid_model     # 4. XGBoost (best settings) + baseline Random Forest on its errors
-python -m regression.evaluation       # 5. blend vs hybrid on the test split, with an MAE graph
+python -m regression.residual_learning_baseline   # 4. residual hybrid CV (training data only)
+python -m regression.residual_tunning --trials 20 # 5. tune the residual Random Forest
 ```
 
-To see test scores (run the matching training step first):
+### Test-set evaluation
+
+Three scripts score saved models on the held-out test split. They never train or
+tune. Each prints a table with `Model, MAE, RMSE, R2` and saves it as a CSV.
 
 ```powershell
-python -m regression.evaluation --models baseline   # after train_baseline
-python -m regression.evaluation --models tuned      # after tuning
-python -m regression.evaluation --models blend      # after blending
-python -m regression.evaluation --models hybrid     # after hybrid_model
-python -m regression.evaluation --models baseline tuned blend hybrid
+python -m regression.test_baseline    # after step 1: the 5 baseline models
+python -m regression.test_tuned       # after steps 2 and 3: 4 tuned models + the 3-model blend
+python -m regression.test_residual    # after step 5: Residual Hybrid Baseline and Tuned
 ```
 
-| Result | File |
+| Script | Models scored | Results file |
+|---|---|---|
+| `test_baseline` | Linear Regression, Random Forest, Gradient Boosting, XGBoost, MLP (baseline) | `outputs/regression/baseline_test_results.csv` |
+| `test_tuned` | Linear Regression, Random Forest, Gradient Boosting, XGBoost (tuned) + blend | `outputs/regression/tuned_test_results.csv` |
+| `test_residual` | Residual Hybrid Baseline, Residual Hybrid Tuned | `outputs/regression/residual_test_results.csv` |
+
+Every script also accepts `--split-strategy` and `--dataset`; other dataset and
+split choices write to their own sub-folders. Use the same flags for every step.
+
+| Other result | File |
 |---|---|
 | Baseline CV scores | `reports/regression/baseline_cv_results.csv` |
 | Best hyperparameters | `artifacts/regression/tuned/best_hyperparameters.json` |
 | All Optuna trials | `artifacts/regression/tuned/optuna_results.csv` |
 | Blend CV scores | `artifacts/regression/tuned/blending_validation_results.json` |
-| Hybrid CV scores | `artifacts/regression/tuned/hybrid_validation.json` |
-| Test scores | `outputs/regression/random_hybrid_vs_ensemble.csv` |
-| MAE graph | `outputs/regression/random_hybrid_vs_ensemble_mae.png` |
 
 No model uses early stopping. Step 2 takes several hours; use
 `--max-trials 2` for a quick check (it overwrites the saved settings), or `--models "XGBoost"` to tune one model.
-Every script also accepts `--split-strategy` and `--dataset`.
+
+### Residual hybrid
+
+The hybrid is a tuned XGBoost that predicts ADR plus a Random Forest that predicts
+XGBoost's errors (residuals). The baseline hybrid uses a default Random Forest; the
+tuned hybrid uses the settings in `residual_rf_best_params.json`, found by step 5.
+Residuals come from inner out-of-fold XGBoost predictions, so the forest never learns
+from errors XGBoost made on rows it was trained on.
+
+Steps 4 and 5 use only the training partition. The tuned CV score is a model-selection
+score. The project's XGBoost tuning also selects settings by CV on the training
+partition, so these comparisons are conditional on the saved XGBoost settings and do
+not independently estimate the full tuning process.
+
+`test_residual` fits the hybrids on the training split and scores them on the test
+split. It saves the fitted pipelines under `artifacts/regression/residual_learning/`
+for the default run. For inference, load `residual_xgb_model.joblib` and either
+`residual_rf_baseline.joblib` or `residual_rf_tuned.joblib`, pass the same booking
+features to both pipelines, and add their predictions.
 
 Older results are in the
 [residual hybrid benchmark](reports/regression/xgboost_rf_residual_comparison.md),

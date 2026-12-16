@@ -167,23 +167,25 @@ def make_split_bundle(
     n_splits: int = 5,
     random_state: int = 42,
     drop_columns: list[str] | None = None,
-) -> SplitBundle:
-    """Create a leakage-checked train/test split and CV folds for a strategy."""
+    *,
+    training_only: bool = False,
+) -> SplitBundle | tuple[pd.DataFrame, pd.Series, list[tuple[np.ndarray, np.ndarray]]]:
+    """Create the project split, optionally returning only training data and folds."""
     drop_columns = list(drop_columns or [])
     feature_columns = [c for c in df.columns if c != "ADR" and c not in drop_columns]
 
     if strategy == "random":
-        X = df[feature_columns].copy()
-        y = df["ADR"].copy()
-        X_train, X_test, y_train, y_test = train_test_split(
-            X, y, test_size=test_size, random_state=random_state
+        train_idx, test_idx = train_test_split(
+            np.arange(len(df)), test_size=test_size, random_state=random_state
         )
-        X_train = X_train.reset_index(drop=True)
-        X_test = X_test.reset_index(drop=True)
-        y_train = y_train.reset_index(drop=True)
-        y_test = y_test.reset_index(drop=True)
+        train_df = df.iloc[train_idx].reset_index(drop=True)
+        X_train, y_train = train_df[feature_columns], train_df["ADR"]
         kf = KFold(n_splits=n_splits, shuffle=True, random_state=random_state)
         cv_folds = list(kf.split(X_train, y_train))
+        if training_only:
+            return X_train, y_train, cv_folds
+        test_df = df.iloc[test_idx].reset_index(drop=True)
+        X_test, y_test = test_df[feature_columns], test_df["ADR"]
         metadata = {
             "strategy": "random",
             "train_samples": int(len(X_train)),
@@ -197,25 +199,19 @@ def make_split_bundle(
 
     if strategy == "group":
         group_ids = build_booking_group_ids(df)
-        group_summary = summarize_booking_groups(df, group_ids)
-        X = df[feature_columns].copy()
-        y = df["ADR"].copy()
-        assert "BookingGroupID" not in X.columns
-
         gss = GroupShuffleSplit(
             n_splits=1, test_size=test_size, random_state=random_state
         )
-        train_idx, test_idx = next(gss.split(X, y, groups=group_ids))
+        train_idx, test_idx = next(gss.split(group_ids, groups=group_ids))
 
         train_groups = set(group_ids.iloc[train_idx])
         test_groups = set(group_ids.iloc[test_idx])
         if train_groups & test_groups:
             raise AssertionError("Group leakage detected between train and test splits.")
 
-        X_train = X.iloc[train_idx].reset_index(drop=True)
-        X_test = X.iloc[test_idx].reset_index(drop=True)
-        y_train = y.iloc[train_idx].reset_index(drop=True)
-        y_test = y.iloc[test_idx].reset_index(drop=True)
+        train_df = df.iloc[train_idx].reset_index(drop=True)
+        X_train, y_train = train_df[feature_columns], train_df["ADR"]
+        assert "BookingGroupID" not in X_train.columns
         groups_train = group_ids.iloc[train_idx].reset_index(drop=True)
 
         gkf = GroupKFold(n_splits=n_splits)
@@ -226,6 +222,11 @@ def make_split_bundle(
                     f"Group leakage detected in GroupKFold fold {fold_idx}."
                 )
 
+        if training_only:
+            return X_train, y_train, cv_folds
+        test_df = df.iloc[test_idx].reset_index(drop=True)
+        X_test, y_test = test_df[feature_columns], test_df["ADR"]
+        group_summary = summarize_booking_groups(df, group_ids)
         metadata = {
             "strategy": "group",
             "train_samples": int(len(X_train)),
@@ -242,46 +243,43 @@ def make_split_bundle(
         return SplitBundle(strategy, X_train, X_test, y_train, y_test, cv_folds, metadata)
 
     if strategy == "chronological":
-        ordered = df.copy()
+        ordered = df[["DaysSinceDay0", "LeadTime"]].reset_index(drop=True)
         ordered["_DayOfBooking"] = compute_day_of_booking(ordered)
         ordered = ordered.sort_values(
             by=["_DayOfBooking", "DaysSinceDay0"], kind="mergesort"
-        ).reset_index(drop=True)
+        )
 
         days = ordered["_DayOfBooking"].to_numpy()
         target_train_count = int(round(len(ordered) * (1.0 - test_size)))
         cutoff_day = int(days[target_train_count])
         split_pos = int(np.searchsorted(days, cutoff_day, side="left"))
 
-        train_df = ordered.iloc[:split_pos].reset_index(drop=True)
-        test_df = ordered.iloc[split_pos:].reset_index(drop=True)
-
-        max_train_day = int(train_df["_DayOfBooking"].max())
-        min_test_day = int(test_df["_DayOfBooking"].min())
+        max_train_day = int(days[split_pos - 1])
+        min_test_day = cutoff_day
         if max_train_day >= min_test_day:
             raise AssertionError(
                 f"Temporal boundary violation: max_train_day={max_train_day} >= min_test_day={min_test_day}"
             )
-
         cv_folds, fold_info = make_chronological_cv_folds(
-            train_df["_DayOfBooking"], n_splits=n_splits
+            ordered["_DayOfBooking"].iloc[:split_pos], n_splits=n_splits
         )
-
-        X_train = train_df[feature_columns].copy()
-        X_test = test_df[feature_columns].copy()
-        y_train = train_df["ADR"].copy()
-        y_test = test_df["ADR"].copy()
+        positions = ordered.index.to_numpy()
+        train_df = df.iloc[positions[:split_pos]].reset_index(drop=True)
+        X_train, y_train = train_df[feature_columns], train_df["ADR"]
         assert "_DayOfBooking" not in X_train.columns
-
+        if training_only:
+            return X_train, y_train, cv_folds
+        test_df = df.iloc[positions[split_pos:]].reset_index(drop=True)
+        X_test, y_test = test_df[feature_columns], test_df["ADR"]
         metadata = {
             "strategy": "chronological",
             "chronological_column": "DayOfBooking = DaysSinceDay0 - LeadTime",
             "train_samples": int(len(X_train)),
             "test_samples": int(len(X_test)),
-            "train_start_date": day_offset_to_iso(int(train_df["_DayOfBooking"].min())),
+            "train_start_date": day_offset_to_iso(int(days[0])),
             "train_end_date": day_offset_to_iso(max_train_day),
             "test_start_date": day_offset_to_iso(min_test_day),
-            "test_end_date": day_offset_to_iso(int(test_df["_DayOfBooking"].max())),
+            "test_end_date": day_offset_to_iso(int(days[-1])),
             "n_splits": n_splits,
             "cv_folds": fold_info,
             "dropped_columns": drop_columns,

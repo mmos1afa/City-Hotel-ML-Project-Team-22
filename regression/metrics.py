@@ -3,6 +3,7 @@
 from time import perf_counter
 
 import numpy as np
+import pandas as pd
 from joblib import Parallel, delayed
 from sklearn.base import clone
 from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
@@ -17,6 +18,15 @@ def compute_metrics(y_true, y_pred):
         "Mean Error": float(errors.mean()),
         "Underprediction Rate": float((errors < 0).mean()),
     }
+
+
+def make_test_results_table(actual, predictions):
+    """One row per model with only MAE, RMSE and R2. predictions maps name -> array."""
+    rows = []
+    for model_name, predicted in predictions.items():
+        scores = compute_metrics(actual, predicted)
+        rows.append({"Model": model_name, "MAE": scores["MAE"], "RMSE": scores["RMSE"], "R2": scores["R2"]})
+    return pd.DataFrame(rows)
 
 
 def score_folds(y, folds, predictions):

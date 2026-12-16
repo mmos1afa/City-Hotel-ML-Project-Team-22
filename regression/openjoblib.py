@@ -10,7 +10,6 @@ from joblib import load
 from sklearn.ensemble import VotingRegressor
 
 from regression.blending import FittedPredictionBlend
-from regression.hybrid_model import XGBoostRFResidualRegressor
 from regression.workflow import ARTIFACT_DIR
 
 
@@ -20,6 +19,10 @@ def describe(path):
         pipeline = load(path)
     except (AttributeError, ModuleNotFoundError, ValueError) as error:
         print(f"Could not load model: {error}")
+        if "hybrid_model" in str(error):
+            # Old combined hybrid files need the deleted regression.hybrid_model module.
+            print("This is an old combined hybrid file. Recreate it with: "
+                  "python -m regression.test_residual")
         return
 
     if isinstance(pipeline, FittedPredictionBlend):
@@ -28,12 +31,6 @@ def describe(path):
     if isinstance(pipeline, VotingRegressor):
         print(f"VotingRegressor components {list(pipeline.named_estimators_)}")
         print(f"Weights {pipeline.weights}")
-        return
-
-    if isinstance(pipeline, XGBoostRFResidualRegressor):
-        trees = pipeline.xgboost_pipeline_.named_steps["model"].get_booster().num_boosted_rounds()
-        print(f"XGBoost ADR pipeline with {trees} trees")
-        print(f"Random Forest residual pipeline trained on {pipeline.residual_rows_}/{pipeline.training_rows_} rows")
         return
 
     for step_name, step in pipeline.named_steps.items():

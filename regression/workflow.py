@@ -1,3 +1,4 @@
+import argparse
 import json
 from hashlib import sha256
 from pathlib import Path
@@ -26,8 +27,6 @@ SPLIT_STRATEGIES = ("random", "group", "chronological")
 BEST_PARAMETERS_NAME = "best_hyperparameters.json"
 BLEND_ARTIFACT = "voting_regressor.joblib"
 BLEND_REPORT = "blending_validation_results.json"
-HYBRID_ARTIFACT = "hybrid_model.joblib"
-HYBRID_REPORT = "hybrid_validation.json"
 
 
 def _load_split():
@@ -62,7 +61,7 @@ def resolve_dataset_path(split_strategy, dataset=None):
     return DATASET_PATH if split_strategy == "random" else VERSIONED_DATASET_PATH
 
 
-def load_split_bundle(split_strategy, dataset=None):
+def load_split_bundle(split_strategy, dataset=None, *, training_only=False):
     dataset_path = resolve_dataset_path(split_strategy, dataset)
     return make_split_bundle(
         pd.read_csv(dataset_path),
@@ -70,6 +69,7 @@ def load_split_bundle(split_strategy, dataset=None):
         test_size=TEST_SIZE,
         n_splits=N_SPLITS,
         random_state=RANDOM_STATE,
+        training_only=training_only,
     )
 
 
@@ -121,3 +121,20 @@ def get_baseline_report(split_strategy, dataset):
         get_run_dir(OUTPUT_DIR, split_strategy, dataset) / f"{split_strategy}_baseline_cv_results.csv",
         dataset.stem,
     )
+
+
+def make_argument_parser(description):
+    """The two options every regression script shares."""
+    parser = argparse.ArgumentParser(description=description)
+    parser.add_argument("--split-strategy", choices=SPLIT_STRATEGIES, default="random")
+    parser.add_argument("--dataset", type=Path)
+    return parser
+
+
+def print_and_save_results(results, filename, split_strategy, dataset=None):
+    """Print the results table and save it as a CSV in the outputs folder."""
+    print(results.to_string(index=False, float_format="{:.4f}".format))
+    results_dir = get_run_dir(OUTPUT_DIR, split_strategy, dataset)
+    results_dir.mkdir(parents=True, exist_ok=True)
+    results.to_csv(results_dir / filename, index=False)
+    print(f"Saved {results_dir / filename}")

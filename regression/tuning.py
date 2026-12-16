@@ -3,7 +3,7 @@
 Writes two files to the tuned model directory:
   best_hyperparameters.json  the best settings of every model (used by later steps)
   optuna_results.csv         every trial of every model
-and one fitted model per tuned model, for testing with regression.evaluation.
+and one fitted model per tuned model, for testing with regression.test_tuned.
 """
 
 import argparse

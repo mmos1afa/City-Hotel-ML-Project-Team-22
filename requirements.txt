@@ -6,3 +6,4 @@ optuna
 matplotlib
 PyYAML
 joblib
+seaborn
