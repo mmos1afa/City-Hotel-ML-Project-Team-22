@@ -1,11 +1,6 @@
-"""Controlled E0-E4 leakage-correction and evaluation experiment suite.
+"""Compare split strategies on the shared ADR dataset with fixed models.
 
-Runs fixed model configurations across:
-- E0: Preserved original baseline (from prior audit)
-- E1: Corrected preprocessing (in-pipeline Children imputation) + random split
-- E2: Corrected preprocessing + group-aware split (GroupShuffleSplit + GroupKFold)
-- E3: Corrected preprocessing + chronological split (DayOfBooking + expanding CV)
-- E4: Feature ablation removing TotalOfSpecialRequests, RequiredCarParkingSpaces, Country
+Runs the random, group-aware and chronological splits using the same 21 inputs.
 
 Run from project root:
     python -m regression.leakage_experiments
@@ -30,34 +25,10 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from regression.blending import BLEND_MODELS, DEFAULT_WEIGHTS, calculate_fold_metrics, normalize_weights
+from regression.blending import BLEND_MODELS, DEFAULT_WEIGHTS, normalize_weights
 from regression.models import build_regression_pipeline, get_regression_models
-from regression.splitting import (
-    ABLATED_UNCERTAIN_COLUMNS,
-    SplitBundle,
-    make_split_bundle,
-)
-
-DATASET_V2_PATH = PROJECT_ROOT / "data" / "cleaned" / "H2_regression_v2.csv"
-REPORT_DIR = PROJECT_ROOT / "reports" / "regression"
-ARTIFACT_V2_DIR = PROJECT_ROOT / "artifacts" / "regression" / "v2"
-
-# Preserved original baseline reported in the audit (E0)
-E0_ORIGINAL_BASELINE = {
-    "experiment": "E0",
-    "description": "Original baseline (preserved from prior audit)",
-    "model": "Original Baseline (Audit)",
-    "cv_MAE_mean": 7.66,
-    "cv_MAE_std": 0.08,
-    "cv_RMSE_mean": 13.57,
-    "cv_RMSE_std": 0.60,
-    "cv_R2_mean": 0.8808,
-    "cv_R2_std": 0.0115,
-    "test_MAE": 7.33,
-    "test_RMSE": 12.86,
-    "test_R2": 0.8967,
-    "fit_time_s": np.nan,
-}
+from regression.splitting import SplitBundle
+from regression.workflow import ARTIFACT_DIR, DATASET_PATH, OUTPUT_DIR, get_run_dir, load_split_bundle
 
 CV_SCORING = {
     "MAE": "neg_mean_absolute_error",
@@ -200,8 +171,9 @@ def evaluate_fixed_models_on_bundle(
         ]
         voting = VotingRegressor(estimators=fresh_estimators, weights=weights)
         voting.fit(bundle.X_train, bundle.y_train)
-        ARTIFACT_V2_DIR.mkdir(parents=True, exist_ok=True)
-        dump(voting, ARTIFACT_V2_DIR / f"{exp_id.lower()}_voting_regressor.joblib", compress=3)
+        artifact_dir = get_run_dir(ARTIFACT_DIR, bundle.strategy)
+        artifact_dir.mkdir(parents=True, exist_ok=True)
+        dump(voting, artifact_dir / f"{exp_id.lower()}_voting_regressor.joblib", compress=3)
 
     blend_row = {
         "experiment": exp_id,
@@ -230,40 +202,19 @@ def evaluate_fixed_models_on_bundle(
 
 
 def main():
-    if not DATASET_V2_PATH.exists():
-        raise FileNotFoundError(
-            f"Versioned dataset not found at {DATASET_V2_PATH}. "
-            "Run clean_data.py and build_versioned_regression_dataset first."
-        )
-
-    df = pd.read_csv(DATASET_V2_PATH)
-    print(f"Loaded {DATASET_V2_PATH.name}: {df.shape}, missing Children={int(df['Children'].isna().sum())}")
-
+    print(f"Using {DATASET_PATH}")
     experiment_specs = [
-        ("E1", "Corrected preprocessing + random split", "random", None),
-        ("E2", "Corrected preprocessing + group-aware split", "group", None),
-        ("E3", "Corrected preprocessing + chronological split", "chronological", None),
-        (
-            "E4",
-            "Feature ablation (without TotalOfSpecialRequests, RequiredCarParkingSpaces, Country)",
-            "random",
-            ABLATED_UNCERTAIN_COLUMNS,
-        ),
+        ("E1", "Random split", "random"),
+        ("E2", "Group-aware split", "group"),
+        ("E3", "Chronological split", "chronological"),
     ]
 
-    all_rows: list[dict] = [E0_ORIGINAL_BASELINE]
+    all_rows: list[dict] = []
     split_metadata: dict[str, dict] = {}
 
-    for exp_id, description, strategy, drop_cols in experiment_specs:
+    for exp_id, description, strategy in experiment_specs:
         print(f"\n================ {exp_id}: {description} ================")
-        bundle = make_split_bundle(
-            df,
-            strategy=strategy,
-            test_size=0.2,
-            n_splits=5,
-            random_state=42,
-            drop_columns=drop_cols,
-        )
+        bundle = load_split_bundle(strategy)
         split_metadata[exp_id] = bundle.metadata
         rows = evaluate_fixed_models_on_bundle(
             exp_id,
@@ -273,12 +224,13 @@ def main():
         )
         all_rows.extend(rows)
 
-    REPORT_DIR.mkdir(parents=True, exist_ok=True)
+    report_dir = OUTPUT_DIR / DATASET_PATH.stem
+    report_dir.mkdir(parents=True, exist_ok=True)
     results_df = pd.DataFrame(all_rows)
-    results_path = REPORT_DIR / "leakage_experiments_comparison.csv"
+    results_path = report_dir / "leakage_experiments_comparison.csv"
     results_df.to_csv(results_path, index=False)
 
-    metadata_path = REPORT_DIR / "leakage_experiments_metadata.json"
+    metadata_path = report_dir / "leakage_experiments_metadata.json"
     metadata_path.write_text(json.dumps(split_metadata, indent=2) + "\n", encoding="utf-8")
 
     print(f"\nSaved comparison CSV to: {results_path}")

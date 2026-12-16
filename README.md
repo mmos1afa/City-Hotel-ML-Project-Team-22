@@ -2,6 +2,16 @@
 
 ## ADR regression
 
+All regression runs default to `data/cleaned/H2_regression_without_duplicates.csv`.
+The shared loader in `regression/workflow.py` selects the same 21 booking features,
+including `DayofBooking`, and uses `ADR` as the target.
+
+The default `random` strategy uses an 80/20 train/test split and five shuffled
+training folds with seed `42`. `group` uses an 80/20 split of booking groups and
+five group-aware folds. Its grouping key uses the total of weekend and weekday
+nights. `chronological` uses a booking-day boundary near the 80/20 cutoff and
+five expanding-window folds. Use the same strategy throughout a model comparison.
+
 Run these from the project root, in this order.
 
 ```powershell
@@ -14,8 +24,9 @@ python -m regression.residual_tunning --trials 20 # 5. tune the residual Random 
 
 ### Test-set evaluation
 
-Three scripts score saved models on the held-out test split. They never train or
-tune. Each prints a table with `Model, MAE, RMSE, R2` and saves it as a CSV.
+Each script scores the held-out test split and saves `Model, MAE, RMSE, R2` to a
+CSV. The baseline and tuned scripts load fitted models. The residual script fits
+both hybrids on the training partition using the saved settings before scoring.
 
 ```powershell
 python -m regression.test_baseline    # after step 1: the 5 baseline models
@@ -29,12 +40,19 @@ python -m regression.test_residual    # after step 5: Residual Hybrid Baseline a
 | `test_tuned` | Linear Regression, Random Forest, Gradient Boosting, XGBoost (tuned) + blend | `outputs/regression/tuned_test_results.csv` |
 | `test_residual` | Residual Hybrid Baseline, Residual Hybrid Tuned | `outputs/regression/residual_test_results.csv` |
 
-Every script also accepts `--split-strategy` and `--dataset`; other dataset and
-split choices write to their own sub-folders. Use the same flags for every step.
+For a group or chronological run, append `--split-strategy group` or
+`--split-strategy chronological` to every training, tuning, and evaluation command.
+For example, `python -m regression.tuning --split-strategy chronological` tunes on
+the same CSV with chronological folds. Optional `--dataset` overrides must contain
+the same 21 features and `ADR`. Use the same override throughout the run.
+
+Group and chronological model directories include the dataset and strategy in
+their paths. Their test results are saved under
+`outputs/regression/H2_regression_without_duplicates/<strategy>/`.
 
 | Other result | File |
 |---|---|
-| Baseline CV scores | `reports/regression/baseline_cv_results.csv` |
+| Baseline CV scores | `outputs/regression/random_baseline_cv_results.csv` |
 | Best hyperparameters | `artifacts/regression/tuned/best_hyperparameters.json` |
 | All Optuna trials | `artifacts/regression/tuned/optuna_results.csv` |
 | Blend CV scores | `artifacts/regression/tuned/blending_validation_results.json` |
@@ -61,7 +79,9 @@ for the default run. For inference, load `residual_xgb_model.joblib` and either
 `residual_rf_baseline.joblib` or `residual_rf_tuned.joblib`, pass the same booking
 features to both pipelines, and add their predictions.
 
-Older results are in the
+`python -m regression.leakage_experiments` compares the three strategies using the
+shared dataset and feature set. The original leakage audit and its ablation results
+remain in `reports/regression/` as historical results. Other historical runs include the
 [residual hybrid benchmark](reports/regression/xgboost_rf_residual_comparison.md),
 [two-model blend report](reports/regression/rf_xgboost_blend_comparison.md) and
 [Linear Regression residual report](reports/regression/hybrid_comparison.md).

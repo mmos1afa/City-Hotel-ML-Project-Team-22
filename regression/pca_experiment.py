@@ -5,16 +5,15 @@ import numpy as np
 import pandas as pd
 from joblib import dump
 from sklearn.decomposition import PCA
-from sklearn.model_selection import KFold, cross_validate
+from sklearn.model_selection import cross_validate
 
 from regression.models import build_regression_pipeline, get_regression_models
 from regression.workflow import (
-    ARTIFACT_DIR, REGRESSION_DIR, get_model_artifact_path, load_training_data
+    ARTIFACT_DIR, DATASET_PATH, REGRESSION_DIR, get_model_artifact_path, load_split_bundle
 )
 
 VARIANCE = 0.95
 MODELS = ["Linear Regression", "XGBoost"]
-CV = KFold(n_splits=5, shuffle=True, random_state=42)
 SCORING = {
     "MAE": "neg_mean_absolute_error",
     "RMSE": "neg_root_mean_squared_error",
@@ -53,7 +52,7 @@ def report_variance(X):
 def main():
     REPORT_DIR.mkdir(parents=True, exist_ok=True)
     (ARTIFACT_DIR / "pca").mkdir(parents=True, exist_ok=True)
-    X, y = load_training_data()
+    X, y, folds = load_split_bundle("random", training_only=True)
     report_variance(X)
     results = []
 
@@ -67,12 +66,12 @@ def main():
                 )
 
             cv = cross_validate(
-                pipeline, X, y, cv=CV, scoring=SCORING, return_estimator=True
+                pipeline, X, y, cv=folds, scoring=SCORING, return_estimator=True
             )
             row = {
                 "model": name,
                 "representation": "PCA" if use_pca else "original",
-                "data_version": "before duplicate fix",
+                "data_version": DATASET_PATH.stem,
                 "preprocessing": (
                     "numeric: median + StandardScaler; "
                     "categorical: most frequent + OneHotEncoder"

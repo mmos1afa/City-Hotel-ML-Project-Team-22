@@ -1,8 +1,16 @@
 
+import sys
+from pathlib import Path
+
 import matplotlib.pyplot as plt
 import pandas as pd
 import seaborn as sns
-from pathlib import Path
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
+
+from regression.workflow import ARTIFACT_DIR, load_regression_data
 
 
 def plot_adr_distribution(df, dataset_name, output_path):
@@ -174,27 +182,13 @@ def profile_adr(df, dataset_name):
 
 
 if __name__ == "__main__":
+    df = load_regression_data()
+    name = "H2 regression without duplicates"
 
-    project_dir = Path(__file__).resolve().parent.parent
-
-    datasets = [
-        ("H2 regression without duplicates", "H2_regression_without_duplicates.csv")
-    ]
-
-    for name, filename in datasets:
-
-        path = project_dir / "data" / "cleaned" / filename
-
-        df = pd.read_csv(path)
-
-        profile_adr(df, name)
-        profile_long_lead_bookings(df)
-        plot_adr_distribution(
-            df,
-            name,
-            project_dir / "artifacts" / "regression" / "adr_distribution.png",
-        )
-        plot_lead_time_histogram(df, project_dir / "artifacts" / "regression" / "leadtime_histogram.png")
-        plot_feature_vs_adr(df, project_dir / "artifacts" / "regression" / "feature_vs_adr")
-        plot_adr_by_children(df, project_dir / "artifacts" / "regression" / "adr_by_children_boxplot.png")
-        plot_adr_correlation(df, project_dir / "artifacts" / "regression" / "adr_correlation.png")
+    profile_adr(df, name)
+    profile_long_lead_bookings(df)
+    plot_adr_distribution(df, name, ARTIFACT_DIR / "adr_distribution.png")
+    plot_lead_time_histogram(df, ARTIFACT_DIR / "leadtime_histogram.png")
+    plot_feature_vs_adr(df, ARTIFACT_DIR / "feature_vs_adr")
+    plot_adr_by_children(df, ARTIFACT_DIR / "adr_by_children_boxplot.png")
+    plot_adr_correlation(df, ARTIFACT_DIR / "adr_correlation.png")

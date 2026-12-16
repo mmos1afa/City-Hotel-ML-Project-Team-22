@@ -93,14 +93,20 @@ def build_versioned_regression_dataset(
 
 
 if __name__ == "__main__":
+    import sys
 
     project_dir = Path(__file__).resolve().parent.parent
-    data_dir = project_dir / "data" / "cleaned"
+    if str(project_dir) not in sys.path:
+        sys.path.insert(0, str(project_dir))
+
+    from regression.workflow import DATASET_PATH
+
+    data_dir = DATASET_PATH.parent
 
     datasets = [
         (
             "H2_cleaned3.csv",
-            "H2_regression_without_duplicates.csv",
+            DATASET_PATH.name,
             ["TotalGuests", "IsFamilyBooking", "Country"],
             True,
         )
@@ -134,8 +140,8 @@ if __name__ == "__main__":
     
         print("Saved successfully to:", output_path)
 
-    # Requested filter: apply only to H2_regression_without_duplicates.csv.
-    no_duplicates_path = data_dir / "H2_regression_without_duplicates.csv"
+    # Apply the requested filter to the canonical output.
+    no_duplicates_path = DATASET_PATH
     no_duplicates_df = pd.read_csv(no_duplicates_path)
     filtered_df = filter_no_duplicates_dataset(no_duplicates_df)
     # Replace ArrivalDateYear/Month/DayOfMonth with DaysSinceDay0

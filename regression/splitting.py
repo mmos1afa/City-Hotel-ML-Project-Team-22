@@ -22,8 +22,8 @@ DAY_ZERO = pd.Timestamp("2015-07-01")
 # Proxy booking-group key built strictly from booking-time attributes (never ADR).
 # Bookings entered on the same day (LeadTime) for the same arrival date
 # (DaysSinceDay0), same stay length (TotalNights), and same booking source
-# (Agent, Company, MarketSegment, DistributionChannel, CustomerType) are kept
-# together in the same partition.
+# (Agent, Company, MarketSegment, CustomerType) are kept together. Use
+# DistributionChannel as well when it is available in the supplied frame.
 PROXY_GROUP_COLUMNS = [
     "DaysSinceDay0",
     "LeadTime",
@@ -35,11 +35,16 @@ PROXY_GROUP_COLUMNS = [
     "TotalNights",
 ]
 
+# Columns used in the historical feature-ablation experiment.
 ABLATED_UNCERTAIN_COLUMNS = [
     "TotalOfSpecialRequests",
     "RequiredCarParkingSpaces",
     "Country",
 ]
+
+
+def _proxy_group_columns(df: pd.DataFrame) -> list[str]:
+    return [c for c in PROXY_GROUP_COLUMNS if c != "DistributionChannel" or c in df.columns]
 
 
 @dataclass
@@ -55,10 +60,14 @@ class SplitBundle:
 
 def build_booking_group_ids(df: pd.DataFrame) -> pd.Series:
     """Construct integer proxy booking-group IDs without using ``ADR``."""
-    missing = [c for c in PROXY_GROUP_COLUMNS if c not in df.columns]
+    stay_columns = {"StaysInWeekendNights", "StaysInWeekNights"}
+    if "TotalNights" not in df.columns and stay_columns.issubset(df.columns):
+        df = df.assign(TotalNights=df["StaysInWeekendNights"] + df["StaysInWeekNights"])
+    columns = _proxy_group_columns(df)
+    missing = [c for c in columns if c not in df.columns]
     if missing:
         raise ValueError(f"Missing proxy group columns: {missing}")
-    group_ids = df.groupby(PROXY_GROUP_COLUMNS, dropna=False, sort=True).ngroup()
+    group_ids = df.groupby(columns, dropna=False, sort=True).ngroup()
     group_ids.name = "BookingGroupID"
     return group_ids
 
@@ -68,7 +77,7 @@ def summarize_booking_groups(df: pd.DataFrame, group_ids: pd.Series) -> dict[str
     sizes = group_ids.value_counts()
     multi = sizes[sizes > 1]
     summary: dict[str, Any] = {
-        "proxy_group_columns": list(PROXY_GROUP_COLUMNS),
+        "proxy_group_columns": _proxy_group_columns(df),
         "total_rows": int(len(df)),
         "unique_groups": int(len(sizes)),
         "singleton_groups": int((sizes == 1).sum()),
