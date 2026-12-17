@@ -63,7 +63,10 @@ def cross_validate_folds(estimator, X, y, folds, jobs=None):
     parallel. Returns (predictions per fold, fit time per fold).
     """
     if jobs is None:
-        multithreaded = any(name.endswith("n_jobs") for name in estimator.get_params())
+        multithreaded = any(
+            name.endswith("n_jobs") and value not in (None, 1)
+            for name, value in estimator.get_params().items()
+        )
         jobs = 1 if multithreaded else len(folds)
     results = Parallel(n_jobs=jobs)(
         delayed(_fit_fold)(estimator, X, y, train, validation)

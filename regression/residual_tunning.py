@@ -26,7 +26,7 @@ from regression.residual_learning_baseline import (
 )
 from regression.workflow import RANDOM_STATE, load_split_bundle, make_argument_parser
 
-DEFAULT_RESIDUAL_RF_TRIALS = 20
+DEFAULT_RESIDUAL_RF_TRIALS = 10
 
 
 def suggest_random_forest_hyperparameters(trial):

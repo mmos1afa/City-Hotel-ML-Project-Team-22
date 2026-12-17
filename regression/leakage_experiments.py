@@ -1,6 +1,6 @@
 """Compare split strategies on the shared ADR dataset with fixed models.
 
-Runs the random, group-aware and chronological splits using the same 21 inputs.
+Runs the random, group-aware and chronological splits using the same model inputs.
 
 Run from project root:
     python -m regression.leakage_experiments

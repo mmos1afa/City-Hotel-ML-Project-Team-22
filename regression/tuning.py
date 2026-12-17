@@ -21,6 +21,7 @@ if str(PROJECT_ROOT) not in sys.path:
 
 from regression.metrics import cross_validate_folds, format_scores, score_folds, summarize_scores
 from regression.models import (
+    RANDOM_FOREST_DEPTHS,
     build_regression_model,
     build_regression_pipeline,
     get_regression_models,
@@ -36,20 +37,40 @@ from regression.workflow import (
 )
 
 TRIALS_PER_MODEL = {
-    "Linear Regression": 10,
-    "Random Forest": 30,
-    "Gradient Boosting": 30,
-    "XGBoost": 30,
+    "Linear Regression": 2,
+    "Random Forest": 10,
+    "Gradient Boosting": 10,
+    "XGBoost": 10,
 }
 RESULTS_NAME = "optuna_results.csv"
-# Baseline settings tried as one of the trials, so tuning cannot end up worse.
+# Baseline values for every parameter Optuna varies. For XGBoost, use the
+# effective booster defaults that the scikit-learn wrapper leaves unset.
 BASELINE_TRIALS = {
+    "Linear Regression": {"fit_intercept": True},
     "Random Forest": {
         "n_estimators": 100,
         "max_depth": None,
         "min_samples_split": 2,
         "min_samples_leaf": 1,
         "max_features": 1.0,
+    },
+    "Gradient Boosting": {
+        "n_estimators": 100,
+        "learning_rate": 0.1,
+        "max_depth": 3,
+        "min_samples_split": 2,
+        "min_samples_leaf": 1,
+        "subsample": 1.0,
+    },
+    "XGBoost": {
+        "n_estimators": 100,
+        "learning_rate": 0.3,
+        "max_depth": 6,
+        "min_child_weight": 1,
+        "subsample": 1.0,
+        "colsample_bytree": 1.0,
+        "reg_alpha": 0.0,
+        "reg_lambda": 1.0,
     },
 }
 
@@ -67,8 +88,13 @@ def tune_model(model_name, X, y, folds, n_trials):
     study = optuna.create_study(
         direction="minimize", sampler=optuna.samplers.TPESampler(seed=RANDOM_STATE)
     )
-    if model_name in BASELINE_TRIALS:
-        study.enqueue_trial(BASELINE_TRIALS[model_name])
+    first_trial = BASELINE_TRIALS[model_name]
+    if model_name == "Random Forest":
+        first_trial = {**first_trial, "max_depth": max(RANDOM_FOREST_DEPTHS)}
+    study.enqueue_trial(first_trial)
+    if model_name == "Linear Regression":
+        study.enqueue_trial({"fit_intercept": False})
+        n_trials = TRIALS_PER_MODEL[model_name]
     study.optimize(objective, n_trials=n_trials)
     return study
 
@@ -95,7 +121,11 @@ def main():
     parser.add_argument("--models", nargs="+", choices=models, default=models)
     parser.add_argument("--split-strategy", choices=SPLIT_STRATEGIES, default="random")
     parser.add_argument("--dataset", type=Path)
-    parser.add_argument("--max-trials", type=int, help="Cap the trials per model, for a quick test run.")
+    parser.add_argument(
+        "--max-trials",
+        type=int,
+        help="Cap trials for each tree model. Linear Regression runs both settings.",
+    )
     args = parser.parse_args()
     if args.max_trials is not None and args.max_trials < 1:
         parser.error("--max-trials must be positive.")
@@ -105,7 +135,9 @@ def main():
     directory.mkdir(parents=True, exist_ok=True)
 
     for model_name in args.models:
-        n_trials = min(TRIALS_PER_MODEL[model_name], args.max_trials or TRIALS_PER_MODEL[model_name])
+        n_trials = TRIALS_PER_MODEL[model_name]
+        if model_name != "Linear Regression" and args.max_trials is not None:
+            n_trials = min(n_trials, args.max_trials)
         print(f"\nTuning {model_name} ({n_trials} trials)...", flush=True)
         study = tune_model(model_name, bundle.X_train, bundle.y_train, bundle.cv_folds, n_trials)
         save_results(directory, model_name, study)

@@ -3,8 +3,10 @@
 ## ADR regression
 
 All regression runs default to `data/cleaned/H2_regression_without_duplicates.csv`.
-The shared loader in `regression/workflow.py` selects the same 21 booking features,
-including `DayofBooking`, and uses `ADR` as the target.
+The shared loader in `regression/workflow.py` selects the same 20 booking snapshot
+features, including `DayofBooking`, and uses `ADR` as the target. The CSV retains
+`DepositType` for traceability. The models exclude it because the source derives
+it from payments and the cost of the stay.
 
 The default `random` strategy uses an 80/20 train/test split and five shuffled
 training folds with seed `42`. `group` uses an 80/20 split of booking groups and
@@ -12,26 +14,37 @@ five group-aware folds. Its grouping key uses the total of weekend and weekday
 nights. `chronological` uses a booking-day boundary near the 80/20 cutoff and
 five expanding-window folds. Use the same strategy throughout a model comparison.
 
-Run these from the project root, in this order.
+From the project root, install the dependencies and rebuild the benchmark CSV
+from the tracked H2 data. The versioned cleaner preserves missing `Children`
+values for fold-local imputation.
+
+```powershell
+python -m pip install -r requirements.txt
+python clean_data.py
+python -m regression.preprocessing
+```
+
+Then run these training and validation commands in order.
 
 ```powershell
 python -m regression.train_baseline   # 1. 5-fold CV of every model, baseline settings
-python -m regression.tuning           # 2. Optuna: Linear Regression 10 trials, tree models 30 each
+python -m regression.tuning           # 2. Optuna: Linear Regression 2 trials, tree models 10 each
 python -m regression.blending         # 3. blend Random Forest 2, Gradient Boosting 1, XGBoost 1
 python -m regression.residual_learning_baseline   # 4. residual hybrid CV (training data only)
-python -m regression.residual_tunning --trials 20 # 5. tune the residual Random Forest
+python -m regression.residual_tunning # 5. tune the residual Random Forest for 10 trials
 ```
 
 ### Test-set evaluation
 
-Each script scores the held-out test split and saves `Model, MAE, RMSE, R2` to a
-CSV. The baseline and tuned scripts load fitted models. The residual script fits
-both hybrids on the training partition using the saved settings before scoring.
+Choose the final model using validation MAE before running the three holdout
+commands. Each script saves `Model, MAE, RMSE, R2` to a CSV. The baseline and tuned
+scripts load fitted models. The residual script fits both hybrids on the training
+partition using the saved settings before scoring.
 
 ```powershell
-python -m regression.test_baseline    # after step 1: the 5 baseline models
-python -m regression.test_tuned       # after steps 2 and 3: 4 tuned models + the 3-model blend
-python -m regression.test_residual    # after step 5: Residual Hybrid Baseline and Tuned
+python -m regression.test_baseline
+python -m regression.test_tuned
+python -m regression.test_residual
 ```
 
 | Script | Models scored | Results file |
@@ -44,7 +57,7 @@ For a group or chronological run, append `--split-strategy group` or
 `--split-strategy chronological` to every training, tuning, and evaluation command.
 For example, `python -m regression.tuning --split-strategy chronological` tunes on
 the same CSV with chronological folds. Optional `--dataset` overrides must contain
-the same 21 features and `ADR`. Use the same override throughout the run.
+the same 20 model inputs and `ADR`. Use the same override throughout the run.
 
 Group and chronological model directories include the dataset and strategy in
 their paths. Their test results are saved under
@@ -57,8 +70,20 @@ their paths. Their test results are saved under
 | All Optuna trials | `artifacts/regression/tuned/optuna_results.csv` |
 | Blend CV scores | `artifacts/regression/tuned/blending_validation_results.json` |
 
-No model uses early stopping. Step 2 takes several hours; use
-`--max-trials 2` for a quick check (it overwrites the saved settings), or `--models "XGBoost"` to tune one model.
+The models use their configured iteration limits without validation-based early
+stopping. Step 2 is the longest step.
+`--max-trials 2` caps tree trials for a quick check and overwrites the saved
+settings. Use the default trial counts for the final benchmark.
+Standalone Random Forest tuning tests depths 4, 6, 8 and 10. Its first trial uses
+the baseline settings at depth 10, while the standalone baseline stays unrestricted.
+
+The benchmark estimates ADR from the published pre-arrival booking snapshot.
+The source can contain updates made after initial booking. The random split also
+allows related bookings to straddle partitions, so its scores describe this
+historical split. See [the original dataset paper](https://www.sciencedirect.com/science/article/pii/S2352340918315191).
+
+See the [submission audit and benchmark report](reports/regression/final_benchmark.md)
+for the dataset checks, evaluation protocol, and benchmark record.
 
 ### Residual hybrid
 
@@ -121,16 +146,7 @@ See [CLUSTERING_PLAN.md](CLUSTERING_PLAN.md) for the architecture, booking-time
 feature decisions, proposed functions, and milestones. Classification is an empty
 package reserved for the other team members.
 
-`clean_data.py` is the one-time shared cleaning script placeholder, separate from
-clustering preprocessing. Its intended input is `data/precleaned/H2.csv` and output
-is `data/cleaned/H2_cleaned.csv`. No datasets are included in this restored scaffold.
-
 The layout follows the plan's precleaned, artifact, output, and test directories.
 Empty directories use `.gitkeep` so they survive cloning. Generated cleaned data,
 fitted artifacts, and outputs are ignored. Fitted artifacts must also be excluded
 from the submitted ZIP.
-
-Dependencies are listed but have not been installed. A documented parameter grid
-is planned, so Optuna is not required. All functions, including tests, are stubs;
-placeholder tests do not establish correctness. Run commands and the submitted
-commit SHA will be documented when implementation and submission exist.

@@ -9,14 +9,13 @@ import sys
 from pathlib import Path
 
 import numpy as np
-from joblib import dump
+from joblib import dump, load
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 from regression.metrics import cross_validate_folds, format_scores, score_folds, summarize_scores
-from regression.models import build_regression_model, build_regression_pipeline
 from regression.workflow import (
     BLEND_ARTIFACT,
     BLEND_REPORT,
@@ -24,6 +23,7 @@ from regression.workflow import (
     get_model_dir,
     load_best_parameters,
     load_split_bundle,
+    model_artifact_filename,
 )
 
 BLEND_MODELS = ("Random Forest", "Gradient Boosting", "XGBoost")
@@ -65,12 +65,17 @@ def calculate_fold_metrics(y_true, y_pred, folds):
 
 
 def train_blend(X, y, folds, parameters, model_dir, weights=DEFAULT_WEIGHTS):
-    """Cross-validate the blend, then fit it on the whole training split."""
+    """Cross-validate the blend and save the fitted tuned members for inference."""
     weights = normalize_weights(weights)
-    pipelines = {
-        name: build_regression_pipeline(X, build_regression_model(name, parameters[name]))
-        for name in BLEND_MODELS
-    }
+    pipelines = {}
+    for name in BLEND_MODELS:
+        pipeline = load(model_dir / model_artifact_filename(name))
+        fitted_params = pipeline.named_steps["model"].get_params()
+        if list(pipeline.feature_names_in_) != list(X.columns) or any(
+            fitted_params[key] != value for key, value in parameters[name].items()
+        ):
+            raise ValueError(f"Saved {name} differs from this run. Run regression.tuning first.")
+        pipelines[name] = pipeline
 
     predictions, members = {}, {}
     for name, pipeline in pipelines.items():
@@ -83,10 +88,6 @@ def train_blend(X, y, folds, parameters, model_dir, weights=DEFAULT_WEIGHTS):
     fold_scores = score_folds(y, folds, blended)
     blend = summarize_scores(fold_scores)
 
-    print("Fitting the blend on the full training split...", flush=True)
-    for pipeline in pipelines.values():
-        pipeline.fit(X, y)
-    model_dir.mkdir(parents=True, exist_ok=True)
     artifact = model_dir / BLEND_ARTIFACT
     dump(FittedPredictionBlend(list(pipelines.items()), tuple(weights)), artifact, compress=3)
 
@@ -125,7 +126,10 @@ def main():
     except ValueError as error:
         parser.error(str(error))
     bundle = load_split_bundle(args.split_strategy, args.dataset)
-    train_blend(bundle.X_train, bundle.y_train, bundle.cv_folds, parameters, model_dir, args.weights)
+    try:
+        train_blend(bundle.X_train, bundle.y_train, bundle.cv_folds, parameters, model_dir, args.weights)
+    except (OSError, ValueError) as error:
+        parser.error(str(error))
 
 
 if __name__ == "__main__":

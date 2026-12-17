@@ -23,7 +23,8 @@ LEAKAGE_COLUMNS = [
     "ReservationStatusDate",
     "AssignedRoomType",
     "BookingChanges",
-    "DaysInWaitingList"
+    "DaysInWaitingList",
+    "DepositType"
 ]
 
 
@@ -99,58 +100,15 @@ if __name__ == "__main__":
     if str(project_dir) not in sys.path:
         sys.path.insert(0, str(project_dir))
 
-    from regression.workflow import DATASET_PATH
+    from regression.workflow import DATASET_FEATURE_COLUMNS, DATASET_PATH
 
-    data_dir = DATASET_PATH.parent
+    source = DATASET_PATH.with_name("H2_cleaned3_v2.csv")
+    if not source.is_file():
+        raise FileNotFoundError(f"Missing {source}. Run python clean_data.py first.")
 
-    datasets = [
-        (
-            "H2_cleaned3.csv",
-            DATASET_PATH.name,
-            ["TotalGuests", "IsFamilyBooking", "Country"],
-            True,
-        )
-    ]
-
-    for input_name, output_name, excluded_columns, drop_duplicates in datasets:
-
-        # Load cleaned dataset
-        df = pd.read_csv(data_dir / input_name)
-
-        # Prepare regression dataset
-        regression_df = prepare_regression_data(
-            df,
-            excluded_columns,
-            drop_duplicates=drop_duplicates,
-        )
-
-        # Save to a separate CSV
-        output_path = data_dir / output_name
-        regression_df.to_csv(output_path, index=False)
-
-        print(f"\n===== {output_name} =====")
-        print("Total rows:", len(regression_df))
-        print("Total columns:", regression_df.shape[1])
-
-        print("New features:",
-              [feature for feature in
-               ["TotalNights", "TotalGuests", "IsFamilyBooking"]
-               if feature not in excluded_columns])
-
-    
-        print("Saved successfully to:", output_path)
-
-    # Apply the requested filter to the canonical output.
-    no_duplicates_path = DATASET_PATH
-    no_duplicates_df = pd.read_csv(no_duplicates_path)
-    filtered_df = filter_no_duplicates_dataset(no_duplicates_df)
-    # Replace ArrivalDateYear/Month/DayOfMonth with DaysSinceDay0
-    filtered_df = add_days_since_day0(filtered_df)
-    # Booking day on the same scale: DayofBooking = DaysSinceDay0 - LeadTime
-    filtered_df = add_day_of_booking(filtered_df)
-    filtered_df.to_csv(no_duplicates_path, index=False)
-
-    print("\n===== Requested no-duplicates filters =====")
-    print("Removed rows:", len(no_duplicates_df) - len(filtered_df))
-    print("Rows remaining:", len(filtered_df))
-    print("Saved filtered dataset to:", no_duplicates_path)
+    # The versioned cleaner preserves missing Children for fold-local imputation.
+    cleaned = pd.read_csv(source)
+    dated = add_day_of_booking(add_days_since_day0(filter_no_duplicates_dataset(cleaned)))
+    regression_df = dated[[*DATASET_FEATURE_COLUMNS, "ADR"]].drop_duplicates()
+    regression_df.to_csv(DATASET_PATH, index=False)
+    print(f"Saved {len(regression_df)} bookings to {DATASET_PATH}")

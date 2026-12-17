@@ -7,8 +7,7 @@ from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import OneHotEncoder, StandardScaler
 from xgboost import XGBRegressor
 
-# Largest number of trees Optuna may choose for the tree models.
-MAX_TREES = 700
+RANDOM_FOREST_DEPTHS = (4, 6, 8, 10)
 
 
 def suggest_regression_parameters(trial, model_name):
@@ -21,13 +20,13 @@ def suggest_regression_parameters(trial, model_name):
     if model_name == "Random Forest":
         return {
             "n_estimators": trial.suggest_int(
-                "n_estimators", 100, MAX_TREES, step=100
+                "n_estimators", 100, 500, step=100
             ),
             "max_depth": trial.suggest_categorical(
-                "max_depth", [None, 10, 20, 30]
+                "max_depth", RANDOM_FOREST_DEPTHS
             ),
-            "min_samples_split": trial.suggest_int("min_samples_split", 2, 10),
-            "min_samples_leaf": trial.suggest_int("min_samples_leaf", 1, 5),
+            "min_samples_split": trial.suggest_int("min_samples_split", 2, 15),
+            "min_samples_leaf": trial.suggest_int("min_samples_leaf", 1, 10),
             "max_features": trial.suggest_categorical(
                 "max_features", ["sqrt", "log2", 1.0]
             ),
@@ -35,30 +34,32 @@ def suggest_regression_parameters(trial, model_name):
     if model_name == "Gradient Boosting":
         return {
             "n_estimators": trial.suggest_int(
-                "n_estimators", 50, MAX_TREES, step=50
+                "n_estimators", 100, 700, step=100
             ),
             "learning_rate": trial.suggest_float(
                 "learning_rate", 0.01, 0.2, log=True
             ),
-            "max_depth": trial.suggest_int("max_depth", 2, 8),
-            "min_samples_split": trial.suggest_int("min_samples_split", 2, 10),
-            "min_samples_leaf": trial.suggest_int("min_samples_leaf", 1, 5),
+            "max_depth": trial.suggest_int("max_depth", 2, 6),
+            "min_samples_split": trial.suggest_int("min_samples_split", 2, 15),
+            "min_samples_leaf": trial.suggest_int("min_samples_leaf", 1, 10),
             "subsample": trial.suggest_float("subsample", 0.6, 1.0),
         }
     if model_name == "XGBoost":
         return {
             "n_estimators": trial.suggest_int(
-                "n_estimators", 100, MAX_TREES, step=100
+                "n_estimators", 100, 500, step=100
             ),
             "learning_rate": trial.suggest_float(
                 "learning_rate", 0.01, 0.3, log=True
             ),
-            "max_depth": trial.suggest_int("max_depth", 3, 10),
+            "max_depth": trial.suggest_int("max_depth", 3, 6),
             "min_child_weight": trial.suggest_int("min_child_weight", 1, 10),
             "subsample": trial.suggest_float("subsample", 0.6, 1.0),
             "colsample_bytree": trial.suggest_float(
                 "colsample_bytree", 0.6, 1.0
             ),
+            "reg_alpha": trial.suggest_float("reg_alpha", 0.0, 5.0),
+            "reg_lambda": trial.suggest_float("reg_lambda", 0.1, 10.0, log=True),
         }
     raise ValueError(f"Unknown regression model: {model_name}")
 
