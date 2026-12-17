@@ -32,15 +32,12 @@ DATASET_FEATURE_COLUMNS = (
     "PreviousCancellations",
     "PreviousBookingsNotCanceled",
     "ReservedRoomType",
-    "DepositType",
     "Agent",
     "Company",
     "CustomerType",
     "RequiredCarParkingSpaces",
     "TotalOfSpecialRequests",
 )
-# The source calculates DepositType from payments relative to the cost of stay.
-FEATURE_COLUMNS = tuple(column for column in DATASET_FEATURE_COLUMNS if column != "DepositType")
 RANDOM_STATE = 42
 TEST_SIZE = 0.2
 N_SPLITS = 5
@@ -53,7 +50,7 @@ BLEND_REPORT = "blending_validation_results.json"
 def load_regression_data(dataset_path=DATASET_PATH):
     """Read ADR and the allowed model inputs in their canonical order."""
     df = pd.read_csv(dataset_path)
-    columns = [*FEATURE_COLUMNS, "ADR"]
+    columns = [*DATASET_FEATURE_COLUMNS, "ADR"]
     missing = [column for column in columns if column not in df.columns]
     if missing:
         raise ValueError(f"Missing regression columns in {dataset_path}: {', '.join(missing)}")
