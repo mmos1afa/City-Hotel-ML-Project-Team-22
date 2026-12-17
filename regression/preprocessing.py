@@ -4,12 +4,14 @@ from pathlib import Path
 
 try:
     from .features import (
+        add_arrival_features,
         add_day_of_booking,
         add_days_since_day0,
         create_regression_features,
     )
 except ImportError:
     from features import (
+        add_arrival_features,
         add_day_of_booking,
         add_days_since_day0,
         create_regression_features,
@@ -109,6 +111,6 @@ if __name__ == "__main__":
     # The versioned cleaner preserves missing Children for fold-local imputation.
     cleaned = pd.read_csv(source)
     dated = add_day_of_booking(add_days_since_day0(filter_no_duplicates_dataset(cleaned)))
-    regression_df = dated[[*DATASET_FEATURE_COLUMNS, "ADR"]].drop_duplicates()
+    regression_df = add_arrival_features(dated)[[*DATASET_FEATURE_COLUMNS, "ADR"]].drop_duplicates()
     regression_df.to_csv(DATASET_PATH, index=False)
     print(f"Saved {len(regression_df)} bookings to {DATASET_PATH}")

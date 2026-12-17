@@ -33,6 +33,24 @@ ARRIVAL_DATE_COLUMNS = [
     "ArrivalDateMonth",
     "ArrivalDateDayOfMonth",
 ]
+ARRIVAL_SEASONS = {
+    12: "Winter", 1: "Winter", 2: "Winter",
+    3: "Spring", 4: "Spring", 5: "Spring",
+    6: "Summer", 7: "Summer", 8: "Summer",
+    9: "Autumn", 10: "Autumn", 11: "Autumn",
+}
+
+
+def add_arrival_features(df):
+    """Derive calendar features from the scheduled arrival day on each booking."""
+    arrival_date = pd.to_datetime(df["DaysSinceDay0"], unit="D", origin=DAY_ZERO)
+    month = arrival_date.dt.month.astype("Int64")
+    return df.assign(
+        ArrivalMonth=month,
+        ArrivalSeason=pd.Categorical(
+            month.map(ARRIVAL_SEASONS), categories=["Autumn", "Spring", "Summer", "Winter"]
+        ),
+    )
 
 
 def add_days_since_day0(df):

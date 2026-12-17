@@ -37,6 +37,8 @@ DATASET_FEATURE_COLUMNS = (
     "CustomerType",
     "RequiredCarParkingSpaces",
     "TotalOfSpecialRequests",
+    "ArrivalMonth",
+    "ArrivalSeason",
 )
 RANDOM_STATE = 42
 TEST_SIZE = 0.2
@@ -49,7 +51,7 @@ BLEND_REPORT = "blending_validation_results.json"
 
 def load_regression_data(dataset_path=DATASET_PATH):
     """Read ADR and the allowed model inputs in their canonical order."""
-    df = pd.read_csv(dataset_path)
+    df = pd.read_csv(dataset_path, dtype={"ArrivalMonth": "Int64", "ArrivalSeason": "category"})
     columns = [*DATASET_FEATURE_COLUMNS, "ADR"]
     missing = [column for column in columns if column not in df.columns]
     if missing:

@@ -3,10 +3,11 @@
 ## ADR regression
 
 All regression runs default to `data/cleaned/H2_regression_without_duplicates.csv`.
-The shared loader in `regression/workflow.py` selects the same 20 booking snapshot
-features, including `DayofBooking`, and uses `ADR` as the target. The CSV retains
-`DepositType` for traceability. The models exclude it because the source derives
-it from payments and the cost of the stay.
+The CSV contains 22 model inputs, including integer `ArrivalMonth` (1–12) and
+categorical `ArrivalSeason`. Both are derived from `DaysSinceDay0` when
+`regression.preprocessing` builds the CSV. The target is `ADR`.
+`DepositType` is excluded because the source derives it from payments and the
+cost of the stay.
 
 The default `random` strategy uses an 80/20 train/test split and five shuffled
 training folds with seed `42`. `group` uses an 80/20 split of booking groups and
@@ -57,7 +58,7 @@ For a group or chronological run, append `--split-strategy group` or
 `--split-strategy chronological` to every training, tuning, and evaluation command.
 For example, `python -m regression.tuning --split-strategy chronological` tunes on
 the same CSV with chronological folds. Optional `--dataset` overrides must contain
-the same 20 model inputs and `ADR`. Use the same override throughout the run.
+the same 22 model inputs and `ADR`. Use the same override throughout the run.
 
 Group and chronological model directories include the dataset and strategy in
 their paths. Their test results are saved under
