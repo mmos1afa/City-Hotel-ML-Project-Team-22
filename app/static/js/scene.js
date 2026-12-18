@@ -731,9 +731,21 @@ deskTop.position.set(0, LOBBY_Y + 1.37, -6.55);
 deskTop.receiveShadow = true;
 scene.add(deskTop);
 
-const bell = new THREE.Mesh(new THREE.SphereGeometry(0.11, 20, 14, 0, Math.PI * 2, 0, Math.PI / 2), brassMat);
-bell.position.set(1.95, LOBBY_Y + 1.42, -5.9);
-scene.add(bell);
+const bellGroup = new THREE.Group();
+bellGroup.position.set(1.85, LOBBY_Y + 1.42, -5.9);
+const bellBase = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.18, 0.035, 24), brassMat);
+bellBase.position.y = 0.018;
+bellGroup.add(bellBase);
+const bell = new THREE.Mesh(new THREE.SphereGeometry(0.13, 24, 16, 0, Math.PI * 2, 0, Math.PI / 2), brassMat);
+bell.position.y = 0.035;
+bell.castShadow = true;
+bellGroup.add(bell);
+const bellButton = new THREE.Mesh(new THREE.SphereGeometry(0.035, 16, 12), brassMat);
+bellButton.position.y = 0.18;
+bellGroup.add(bellButton);
+bellGroup.userData = { id: "credits", label: "Ring the bell — Credits", baseY: bellGroup.position.y, baseZ: bellGroup.position.z, lift: 0 };
+scene.add(bellGroup);
+
 
 // ================= RECEPTIONIST "MANDY" BEHIND THE DESK =================
 // ================= RECEPTIONIST "MANDY" =================
@@ -1093,7 +1105,7 @@ mandyGroup.add(headGroup);
 
 scene.add(mandyGroup);
 // Interactive 3D Dossier Folders & H2 Registry Ledger on the Desk
-const interactiveItems = [];
+const interactiveItems = [bellGroup];
 
 function createDossier({ id, label, title, subtitle, color, x, z, rotY }) {
   const group = new THREE.Group();
@@ -1242,6 +1254,26 @@ window.addEventListener("pointermove", (e) => {
   }
 });
 
+let bellAudioCtx = null;
+function ringBell() {
+  try {
+    bellAudioCtx ??= new (window.AudioContext || window.webkitAudioContext)();
+    if (bellAudioCtx.state === "suspended") bellAudioCtx.resume();
+    const t = bellAudioCtx.currentTime;
+    for (const [freq, gain, decay] of [[2093, 0.22, 1.4], [2637, 0.10, 0.9], [3520, 0.05, 0.5]]) {
+      const osc = bellAudioCtx.createOscillator();
+      const env = bellAudioCtx.createGain();
+      osc.type = "sine";
+      osc.frequency.value = freq;
+      env.gain.setValueAtTime(gain, t);
+      env.gain.exponentialRampToValueAtTime(0.0001, t + decay);
+      osc.connect(env).connect(bellAudioCtx.destination);
+      osc.start(t);
+      osc.stop(t + decay);
+    }
+  } catch { /* sound is decoration; never block the credits panel */ }
+}
+
 window.addEventListener("click", () => {
   if (appState === "exterior") {
     raycaster.setFromCamera(pointer, camera);
@@ -1252,6 +1284,7 @@ window.addEventListener("click", () => {
 
   if (appState === "desk" && hoveredItem) {
     const id = hoveredItem.userData.id;
+    if (id === "credits") ringBell();
     setReadingState(id);
     window.dispatchEvent(new CustomEvent("open-dossier", { detail: { id } }));
   }
@@ -1319,6 +1352,11 @@ function animate() {
       item.userData.lift += (targetLift - item.userData.lift) * 0.12;
 
       const l = item.userData.lift;
+      if (item.userData.id === "credits") {
+        const ring = isHovered ? 1 + Math.sin(elapsed * 28) * 0.06 : 1;
+        item.scale.set(ring, 1, ring);
+        continue;
+      }
       item.position.y = item.userData.baseY + l * 0.55;
       item.position.z = item.userData.baseZ + l * 0.72;
       item.rotation.x = l * 0.78;

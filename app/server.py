@@ -15,6 +15,7 @@ from fastapi.staticfiles import StaticFiles
 from app.schemas import BatchPredictionResponse, BookingInput, SinglePredictionResponse, TaskName
 from app.services import (
     OUTPUTS_DIR,
+    ROOT,
     get_dataset_overview,
     get_task_summary,
     predict_csv,
@@ -23,11 +24,14 @@ from app.services import (
 )
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
+REPORTS_DIR = ROOT / "reports"
 
-app = FastAPI(title="City Hotel (H2) — 3D ML Reception", version="0.1.0")
+app = FastAPI(title="City Hotel (H2) — 3D ML Reception", version="0.2.0")
 
 if OUTPUTS_DIR.is_dir():
     app.mount("/outputs", StaticFiles(directory=str(OUTPUTS_DIR)), name="outputs")
+if REPORTS_DIR.is_dir():
+    app.mount("/reports", StaticFiles(directory=str(REPORTS_DIR)), name="reports")
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
 
@@ -61,19 +65,17 @@ def predict_one(task: TaskName, booking: BookingInput):
     try:
         return predict_single(task, booking)
     except (FileNotFoundError, RuntimeError) as exc:
-        if task != "classification":
-            raise
         raise HTTPException(status_code=503, detail=str(exc)) from exc
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"{type(exc).__name__}: {exc}") from exc
 
 
 @app.post("/api/predict/{task}/csv", response_model=BatchPredictionResponse)
-async def predict_batch(task: TaskName, file: UploadFile = File(...)):
+async def predict_batch(task: TaskName, file: UploadFile = File(...), model: str = "all"):
     raw = await file.read()
     try:
-        return predict_csv(task, raw)
+        return predict_csv(task, raw, model=model)
     except (FileNotFoundError, RuntimeError) as exc:
-        raise HTTPException(status_code=503 if task == "classification" else 400, detail=str(exc)) from exc
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc

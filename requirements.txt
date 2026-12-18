@@ -8,3 +8,7 @@ PyYAML
 joblib
 seaborn
 catboost
+fastapi
+uvicorn
+pydantic
+python-multipart

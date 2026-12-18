@@ -456,3 +456,18 @@ table.data-table th {
   font-weight: 700;
   margin-top: 4px;
 }
+
+/* Model selector / Run All (right panel, under CSV) */
+.model-picker { margin-top: 18px; border-top: 1px solid var(--paper-edge); padding-top: 14px; }
+.model-picker select { width: 100%; margin-top: 6px; padding: 9px; border-radius: 8px; }
+.model-picker-actions { display: flex; gap: 10px; flex-wrap: wrap; }
+.action-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+.action-btn:disabled:hover { background: #22201d; }
+.unavailable-note { background: #f6e3e3; border-left: 4px solid #8f2d2d; padding: 10px 12px; font-size: 13px; }
+
+.figure-zoom { display: block; cursor: zoom-in; width: 100%; }
+.figure-lightbox { position: fixed; inset: 0; z-index: 9999; background: rgba(0,0,0,.88); display: flex; align-items: center; justify-content: center; padding: 24px; cursor: zoom-out; }
+.figure-lightbox figure { max-width: 96vw; max-height: 94vh; margin: 0; text-align: center; }
+.figure-lightbox img { max-width: 96vw; max-height: 88vh; object-fit: contain; background: #fff; border-radius: 8px; }
+.figure-lightbox figcaption { color: #fff; margin-top: 10px; font-weight: 600; }
+.figure-lightbox-close { position: fixed; top: 16px; right: 20px; border: 0; background: none; color: #fff; font-size: 36px; cursor: pointer; }
