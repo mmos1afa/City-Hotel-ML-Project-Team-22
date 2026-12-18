@@ -6,6 +6,10 @@ import joblib
 import numpy as np
 import pandas as pd
 import sklearn
+import matplotlib
+
+matplotlib.use("Agg")
+
 import matplotlib.pyplot as plt
 
 from sklearn.metrics import (

@@ -58,7 +58,14 @@ def artifact_reload(task: TaskName):
 
 @app.post("/api/predict/{task}", response_model=SinglePredictionResponse)
 def predict_one(task: TaskName, booking: BookingInput):
-    return predict_single(task, booking)
+    try:
+        return predict_single(task, booking)
+    except (FileNotFoundError, RuntimeError) as exc:
+        if task != "classification":
+            raise
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @app.post("/api/predict/{task}/csv", response_model=BatchPredictionResponse)
@@ -66,5 +73,7 @@ async def predict_batch(task: TaskName, file: UploadFile = File(...)):
     raw = await file.read()
     try:
         return predict_csv(task, raw)
+    except (FileNotFoundError, RuntimeError) as exc:
+        raise HTTPException(status_code=503 if task == "classification" else 400, detail=str(exc)) from exc
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc

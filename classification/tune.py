@@ -1,64 +1,25 @@
-"""Tune model-specific classifiers with Optuna on the saved development folds."""
+"""Tune model-specific classifiers with Optuna on the grouped development folds."""
 
 import argparse
 import json
 
 import numpy as np
 import pandas as pd
-from sklearn.metrics import (
-    accuracy_score, average_precision_score, confusion_matrix, f1_score,
-    precision_score, recall_score, roc_auc_score,
+
+from classification.split import SEED, current_data_fingerprints, fold_fingerprint
+from classification.train_baseline import (
+    MODELS_TO_RUN, DECISION_THRESHOLD, evaluate_threshold, selected_cv,
 )
-from classification.features import ALL_CANDIDATE_FEATURES
-from classification.split import (
-    SEED, get_feature_groups, load_development, make_grouped_folds,
-    current_data_fingerprints, fold_fingerprint,
-)
-from classification.train_baseline import build_model, TABLES, MODELS_TO_RUN, MODEL_ENCODINGS
+from classification.model_grouping import SELECTED_DIR, load_selected_config, iter_model_folds
 
 MODELS = MODELS_TO_RUN
-DECISION_THRESHOLD = 0.5
 
-def evaluate_threshold(y_true, probabilities, threshold=DECISION_THRESHOLD):
-    if threshold != DECISION_THRESHOLD:
-        raise ValueError("Classification threshold must be 0.50")
-    predictions = (
-        probabilities >= threshold
-    ).astype(int)
-    tn, fp, fn, tp = confusion_matrix(
-        y_true,
-        predictions,
-        labels=[0, 1],
-    ).ravel()
-    return {
-        "threshold": float(threshold),
-        "accuracy": accuracy_score(
-            y_true, predictions
-        ),
-        "precision": precision_score(
-            y_true, predictions, zero_division=0
-        ),
-        "recall": recall_score(
-            y_true, predictions, zero_division=0
-        ),
-        "f1": f1_score(
-            y_true, predictions, zero_division=0
-        ),
-        "tn": int(tn),
-        "fp": int(fp),
-        "fn": int(fn),
-        "tp": int(tp),
-    }
-
-
-SELECTED_DIR = TABLES / "feature_selection"
 SELECTED_TUNING_DIR = SELECTED_DIR / "tuning"
 SELECTED_CONFIG_PATH = SELECTED_TUNING_DIR / "retuned_best_configs.json"
 SELECTED_TRIALS = {
     "logreg": 15, "random_forest": 10, "hist_gradient_boosting": 30,
     "mlp": 15, "svm_rbf": 8, "catboost": 15,
 }
-GAP_WARNING = 0.01
 MAX_OVERFITTING_GAP = 0.02  # Hard limit for selecting tuned hyperparameters.
 
 # Explicit reference trial (trial 0) from the pre-selection tuning experiment.
@@ -85,67 +46,6 @@ REFERENCE_TRIAL.update({
     "catboost": {"depth": 6, "learning_rate": 0.05, "iterations": 500,
                  "l2_leaf_reg": 3.0, "random_strength": 1.0},
 })
-
-
-def load_selected_config(model_name):
-    # Per-model config is written last, so even if an all-model selection
-    # run is interrupted, completed models can still be tuned.
-    path = SELECTED_DIR / model_name / "selected_config.json"
-    if not path.is_file():
-        raise FileNotFoundError(f"Feature selection is not complete: {path}")
-    config = json.loads(path.read_text(encoding="utf-8"))
-    features = config["features"]
-    expected_encoding = MODEL_ENCODINGS[model_name]
-    if (config["model"] != model_name or not isinstance(features, list)
-            or not features or len(set(features)) != len(features)
-            or not set(features).issubset(ALL_CANDIDATE_FEATURES)
-            or config["encoding"] != expected_encoding
-            or config["threshold"] != DECISION_THRESHOLD
-            or config.get("selection_grouping") != "all_candidates"
-            or not config.get("selection_folds_sha256")):
-        raise ValueError(f"Invalid or outdated feature-selection configuration: {model_name}. Rerun feature selection.")
-    return config
-
-
-def selected_cv(model_name, config, X, y, folds, params):
-    """Fit a fresh pipeline in each model-specific grouped development fold."""
-    rows = []
-    features = config["features"]
-    X = X[features]
-    groups = get_feature_groups(X)
-    for number, (train, val) in enumerate(folds, 1):
-        if np.intersect1d(groups[train], groups[val]).size:
-            raise ValueError("Selected predictor-pattern overlap in tuning fold")
-        model = build_model(
-            model_name, selected_features=features,
-            encoding=config["encoding"], params=params, early_stopping=False,
-        )
-        model.fit(X.iloc[train], y.iloc[train])
-        positive = np.flatnonzero(model.classes_ == 1).item()
-        train_prob = model.predict_proba(X.iloc[train])[:, positive]
-        val_prob = model.predict_proba(X.iloc[val])[:, positive]
-        train_auc = roc_auc_score(y.iloc[train], train_prob)
-        validation_auc = roc_auc_score(y.iloc[val], val_prob)
-        metrics = evaluate_threshold(y.iloc[val], val_prob)
-        rows.append({
-            "fold": number,
-            "train_rows": len(train),
-            "validation_rows": len(val),
-            "validation_cancellation_rate": y.iloc[val].mean(),
-            **metrics,
-            "train_roc_auc": train_auc,
-            "validation_roc_auc": validation_auc,
-            "cv_overfitting_gap": train_auc - validation_auc,
-            "average_precision": average_precision_score(y.iloc[val], val_prob),
-            "selected_pattern_overlap_fraction": float(
-                np.isin(groups[val], groups[train]).mean()
-            ),
-        })
-    table = pd.DataFrame(rows)
-    mean = table.drop(columns=["fold", "tn", "fp", "fn", "tp", "train_rows",
-                               "validation_rows", "validation_cancellation_rate"]).mean().to_dict()
-    mean["cv_overfitting_warning"] = bool(mean["cv_overfitting_gap"] > GAP_WARNING)
-    return table, mean
 
 
 def suggest_parameters(trial, model_name):
@@ -358,25 +258,8 @@ def consolidate_selected_tuning():
 
 
 def run_selected_tuning(model_name, trials=None):
-    names = MODELS if model_name == "all" else [model_name]
-    X, y, initial_folds = load_development()
-    fingerprints = current_data_fingerprints()
-    initial_hash = fold_fingerprint(X, initial_folds)
-
-    for name in names:
-        config = load_selected_config(name)
-        if (any(config.get(key) != value for key, value in fingerprints.items())
-                or config["selection_folds_sha256"] != initial_hash):
-            raise ValueError(f"Feature selection is stale for {name}; rerun it.")
-
-        # Stage 2: group only by the predictors selected for this model.
-        folds = make_grouped_folds(X, y, config["features"])
+    for name, config, X, y, folds, fingerprints in iter_model_folds(model_name):
         fold_hash = fold_fingerprint(X, folds)
-        print(f"\n{name}: {config['features']}", flush=True)
-        print("Five model-specific folds; zero selected-predictor pattern overlap.", flush=True)
-        for number, (train, val) in enumerate(folds, 1):
-            print(f"  Fold {number}: train={len(train):,}, validation={len(val):,}, "
-                  f"cancellation rate={y.iloc[val].mean():.4%}", flush=True)
 
         path = SELECTED_TUNING_DIR / name / "best_config.json"
         if path.is_file():

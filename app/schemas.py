@@ -29,6 +29,13 @@ class BookingInput(BaseModel):
     ReservedRoomType: str = Field(default="A")
     CustomerType: str = Field(default="Transient")
     Agent: str = Field(default="9")
+    Country: str | None = Field(default=None)
+    TotalOfSpecialRequests: int | None = Field(default=None, ge=0, le=5)
+    Company: str | None = Field(default=None)
+    DepositType: str | None = Field(default=None)
+    ArrivalDateYear: int | None = Field(default=None, ge=1900, le=2100)
+    ArrivalDateWeekNumber: int | None = Field(default=None, ge=1, le=53)
+    ArrivalDateDayOfMonth: int | None = Field(default=None, ge=1, le=31)
     ADR: float | None = Field(default=110.0, ge=0)
 
 
