@@ -37,7 +37,7 @@ def main():
     for split in SPLITS:
         print(f"\n===== {split} scores =====")
         table = split_table(results, split)
-        if split == "Test" and "Training Time (s)" in results:
+        if split == "Train" and "Training Time (s)" in results:
             table["Training Time (s)"] = results["Training Time (s)"].round(1)
         print(table.to_string(index=False))
 
