@@ -51,9 +51,9 @@ def _fit_and_predict_fold(base_model, X_train, y_train, train_idx, val_idx):
     if "n_jobs" in model.get_params():
         model.set_params(n_jobs=1)
     pipeline = build_regression_pipeline(X_train.iloc[train_idx], model=model)
-    t0 = time.perf_counter()
+    start_time = time.perf_counter()
     pipeline.fit(X_train.iloc[train_idx], y_train.iloc[train_idx])
-    fit_s = time.perf_counter() - t0
+    fit_s = time.perf_counter() - start_time
     preds = pipeline.predict(X_train.iloc[val_idx])
     return preds, fit_s
 
@@ -64,18 +64,35 @@ def evaluate_fixed_models_on_bundle(
     bundle: SplitBundle,
     save_blend_artifact: bool = False,
 ) -> list[dict]:
-    """Evaluate all 4 fixed baseline models + fixed 3-model blend on a SplitBundle."""
+    """Compare four baseline models and their fixed tree blend under one split.
+
+    Parameters
+    ----------
+    exp_id
+        Short label for the experiment.
+    description
+        Readable name for the split being checked.
+    bundle
+        SplitBundle containing training rows, folds and held-out bookings.
+    save_blend_artifact
+        If true, also fit and save a voting regressor for this experiment.
+
+    Returns
+    -------
+    One result record per model and one for the blend. This diagnostic includes holdout
+    scores, so keep it separate from hyperparameter selection.
+    """
     rows: list[dict] = []
     models = get_regression_models()
     weights = normalize_weights(DEFAULT_WEIGHTS)
     n_jobs = min(len(bundle.cv_folds), os.cpu_count() or 1)
 
     # Store per-fold validation predictions for the 3 blend models (handles expanding CV too)
-    blend_oof_by_fold: dict[str, list[np.ndarray]] = {name: [] for name in BLEND_MODELS}
+    blend_validation_predictions: dict[str, list[np.ndarray]] = {name: [] for name in BLEND_MODELS}
     fitted_blend_estimators: list[tuple[str, object]] = []
 
     for model_name, model in models.items():
-        t0 = time.perf_counter()
+        start_time = time.perf_counter()
         fold_outputs = Parallel(n_jobs=n_jobs)(
             delayed(_fit_and_predict_fold)(
                 model,
@@ -86,16 +103,16 @@ def evaluate_fixed_models_on_bundle(
             )
             for train_idx, val_idx in bundle.cv_folds
         )
-        cv_elapsed = time.perf_counter() - t0
+        cv_elapsed = time.perf_counter() - start_time
 
         mae_list, rmse_list, r2_list = [], [], []
-        for (val_preds, _), (_, val_idx) in zip(fold_outputs, bundle.cv_folds):
-            m = compute_metrics(bundle.y_train.iloc[val_idx], val_preds)
-            mae_list.append(m["MAE"])
-            rmse_list.append(m["RMSE"])
-            r2_list.append(m["R2"])
+        for (validation_predictions, _), (_, val_idx) in zip(fold_outputs, bundle.cv_folds):
+            fold_metrics = compute_metrics(bundle.y_train.iloc[val_idx], validation_predictions)
+            mae_list.append(fold_metrics["MAE"])
+            rmse_list.append(fold_metrics["RMSE"])
+            r2_list.append(fold_metrics["R2"])
             if model_name in BLEND_MODELS:
-                blend_oof_by_fold[model_name].append(val_preds)
+                blend_validation_predictions[model_name].append(validation_predictions)
 
         # Fit final model exclusively on bundle.X_train and evaluate once on bundle.X_test
         final_model = clone(model)
@@ -142,21 +159,21 @@ def evaluate_fixed_models_on_bundle(
 
     # Evaluate fixed 3-model blend strictly using per-fold out-of-fold predictions
     fold_mae, fold_rmse, fold_r2 = [], [], []
-    for fold_idx, (_, val_idx) in enumerate(bundle.cv_folds):
-        fold_preds = np.column_stack(
-            [blend_oof_by_fold[name][fold_idx] for name in BLEND_MODELS]
+    for fold_index, (_, val_idx) in enumerate(bundle.cv_folds):
+        prices_by_model = np.column_stack(
+            [blend_validation_predictions[name][fold_index] for name in BLEND_MODELS]
         )
-        blended_val = fold_preds @ weights
-        m = compute_metrics(bundle.y_train.iloc[val_idx], blended_val)
-        fold_mae.append(m["MAE"])
-        fold_rmse.append(m["RMSE"])
-        fold_r2.append(m["R2"])
+        blended_val = prices_by_model @ weights
+        fold_metrics = compute_metrics(bundle.y_train.iloc[val_idx], blended_val)
+        fold_mae.append(fold_metrics["MAE"])
+        fold_rmse.append(fold_metrics["RMSE"])
+        fold_r2.append(fold_metrics["R2"])
 
     # Compute final test blend prediction from already-fitted training-only pipelines
-    test_blend_preds = np.column_stack(
-        [est.predict(bundle.X_test) for _, est in fitted_blend_estimators]
-    ) @ weights
-    blend_test_metrics = compute_metrics(bundle.y_test, test_blend_preds)
+    test_predictions = [pipeline.predict(bundle.X_test) for _, pipeline in fitted_blend_estimators]
+    prices_by_model = np.column_stack(test_predictions)
+    blended_prices = prices_by_model @ weights
+    blend_test_metrics = compute_metrics(bundle.y_test, blended_prices)
 
     if save_blend_artifact:
         fresh_estimators = [

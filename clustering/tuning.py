@@ -1,33 +1,34 @@
-"""Scaffold interfaces only; every function is unimplemented."""
+"""Fixed settings selected for the final hotel clustering demo."""
 
-from __future__ import annotations
+# Booking baselines
+BASELINE_CLUSTERS = 5
+BASELINE_SAMPLE_SIZE = 5000
+BASELINE_FIT_SETTINGS = {"n_init": 5, "max_iter": 300, "random_state": 42}
+BASELINE_PCA_VARIANCE = 0.90
 
-from typing import TYPE_CHECKING, Any
+# Tuned Gaussian Mixture Model
+TUNED_GMM_CONFIG = {
+    "n_components": 5, "covariance_type": "spherical", "reg_covar": 0.07892282979617302,
+    "n_init": 5, "max_iter": 300, "random_state": 42,
+}
 
-if TYPE_CHECKING:
-    import pandas as pd
+TUNED_GMM_PREPROCESSING = {
+    "numeric_weights": (0.8817481933551868, 0.879160586695335, 1.129721584282912),
+    "country_weight": 1.0315233541983868,
+    "timing_powers": (1.0236739091880847, 1.2226348152321946),
+    "timing_iqr_multipliers": (3.311705252638213, 3.740081630506662),
+}
 
-
-def tune_kmeans(X: Any, search_config: dict[str, Any]) -> list[dict[str, Any]]:
-    """Return K-Means search settings, metrics, stability, and runtimes."""
-    pass
-
-
-def rank_experiments(results: list[dict[str, Any]]) -> pd.DataFrame:
-    """Return experiments ranked by quality, stability, interpretability, and cost."""
-    pass
-
-
-def estimate_eps_candidates(X: Any, config: dict[str, Any]) -> list[float]:
-    """Return candidate DBSCAN epsilon values based on k-distance guidance."""
-    pass
-
-
-def tune_dbscan(X: Any, search_config: dict[str, Any]) -> list[dict[str, Any]]:
-    """Return DBSCAN search results including noise coverage and runtimes."""
-    pass
+# Weekly Agglomerative (Ward)
+WEEKLY_WARD_CLUSTERS = 3
+BASELINE_WARD_SEASON_WEIGHT = 1.0
+FINAL_WARD_SEASON_WEIGHT = 0.95
 
 
-def tune_gmm(X: Any, search_config: dict[str, Any]) -> list[dict[str, Any]]:
-    """Return GMM search results including BIC, AIC, internal metrics, and runtimes."""
-    pass
+def __getattr__(name):
+    """Keep imports in older experiment scripts working."""
+    if name.startswith("__"):
+        raise AttributeError(name)
+    from clustering import experiment_search
+
+    return getattr(experiment_search, name)

@@ -1,3 +1,5 @@
+"""Inspect trusted saved pipelines and blend weights without fitting new models."""
+
 import argparse
 import sys
 from pathlib import Path
@@ -13,7 +15,8 @@ from regression.blending import FittedPredictionBlend
 from regression.workflow import ARTIFACT_DIR
 
 
-def describe(path):
+def display_saved_model_details(path):
+    """Print the saved pipeline steps, settings and feature names or blend weights."""
     print(f"\n========== {path} ==========")
     try:
         pipeline = load(path)
@@ -49,6 +52,9 @@ def describe(path):
         print(f"\n(could not read feature names: {error})")
 
 
+describe = display_saved_model_details
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Inspect saved regression pipelines and voting weights.")
     parser.add_argument("paths", nargs="*", type=Path)
@@ -57,4 +63,4 @@ if __name__ == "__main__":
         raise FileNotFoundError(f"No .joblib model files found under: {ARTIFACT_DIR}")
 
     for path in joblib_paths:
-        describe(path)
+        display_saved_model_details(path)

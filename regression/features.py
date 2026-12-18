@@ -1,7 +1,10 @@
+"""Derive booking features from a single row at a time, without using ADR."""
+
 import pandas as pd
 
-def create_regression_features(df):
 
+def create_regression_features(df):
+    """Add stay length, guest count and a flag for children or babies."""
     df = df.copy()
 
     # Total number of nights
@@ -10,8 +13,8 @@ def create_regression_features(df):
         + df["StaysInWeekNights"]
     )
 
-    # Total number of guests
-    # remove TotalGuests from the regression dataset to avoid mesh shart ytl3 result helwa 2 adults not equal 1 adult + 1 child
+    # The main model keeps separate counts because two adults and an adult
+    # with a child have the same total but can pay different rates.
     df["TotalGuests"] = (
         df["Adults"]
         + df["Children"]

@@ -27,7 +27,7 @@ TUNED_MODEL_FILES = {
     "Random Forest Tuned": model_artifact_filename("Random Forest"),
     "Gradient Boosting Tuned": model_artifact_filename("Gradient Boosting"),
     "XGBoost Tuned": model_artifact_filename("XGBoost"),
-    # Saved by blending.py: tuned Random Forest, Gradient Boosting and XGBoost with weights 2, 1, 1.
+    # Saved by blending.py: tuned Random Forest, Gradient Boosting and XGBoost with weights 1, 1, 2.
     # Loading it imports regression.blending, which defines the blend class.
     "Three-model Blend": BLEND_ARTIFACT,
 }

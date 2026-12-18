@@ -1,3 +1,5 @@
+"""Shared dataset, split settings, saved model paths and result locations."""
+
 import argparse
 import json
 from hashlib import sha256
@@ -49,6 +51,7 @@ BLEND_ARTIFACT = "voting_regressor.joblib"
 BLEND_REPORT = "blending_validation_results.json"
 
 
+# Read booking data and reserve the test rows
 def load_regression_data(dataset_path=DATASET_PATH):
     """Read ADR and the allowed model inputs in their canonical order."""
     df = pd.read_csv(dataset_path, dtype={"ArrivalMonth": "Int64", "ArrivalSeason": "category"})
@@ -75,6 +78,23 @@ def resolve_dataset_path(split_strategy, dataset=None):
 
 
 def load_split_bundle(split_strategy, dataset=None, *, training_only=False):
+    """Read the model columns and use the shared split settings for this run.
+
+    Parameters
+    ----------
+    split_strategy
+        Choose random, group or chronological. Use the same choice for training and
+        scoring.
+    dataset
+        Optional CSV path. The default comes from DATASET_PATH.
+    training_only
+        Pass True by name to receive only the training data and fold positions.
+
+    Returns
+    -------
+    A SplitBundle with both partitions and split metadata, or the tuple (X_train, y_train,
+    cv_folds) when training_only is true.
+    """
     dataset_path = resolve_dataset_path(split_strategy, dataset)
     return make_split_bundle(
         load_regression_data(dataset_path),
@@ -86,6 +106,7 @@ def load_split_bundle(split_strategy, dataset=None, *, training_only=False):
     )
 
 
+# Locate saved settings, fitted models and reports
 def get_run_dir(root, split_strategy, dataset=None):
     """Keep artifacts and reports for each dataset and split together."""
     dataset_path = resolve_dataset_path(split_strategy, dataset)
@@ -97,6 +118,7 @@ def get_run_dir(root, split_strategy, dataset=None):
 
 
 def get_model_dir(workflow_name, split_strategy="random", dataset=None):
+    """Keep trained models separate for each dataset, workflow and split strategy."""
     root = get_run_dir(ARTIFACT_DIR, split_strategy, dataset)
     dirname = (
         workflow_name
@@ -111,7 +133,8 @@ def model_artifact_filename(model_name):
 
 
 def get_model_artifact_path(workflow_name, model_name, split_strategy="random", dataset=None):
-    return get_model_dir(workflow_name, split_strategy, dataset) / model_artifact_filename(model_name)
+    directory = get_model_dir(workflow_name, split_strategy, dataset)
+    return directory / model_artifact_filename(model_name)
 
 
 def load_best_parameters(model_dir, model_names):
@@ -132,6 +155,7 @@ def get_baseline_report(split_strategy, dataset):
     )
 
 
+# Shared command-line options and output
 def make_argument_parser(description):
     """The two options every regression script shares."""
     parser = argparse.ArgumentParser(description=description)

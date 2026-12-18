@@ -1,6 +1,11 @@
+"""Prepare ADR datasets. The command-line path selects the current model columns.
+
+The versioned dataset helper supports experiments with other column sets.
+"""
+
+from pathlib import Path
 
 import pandas as pd
-from pathlib import Path
 
 try:
     from .features import (
@@ -36,6 +41,23 @@ def prepare_regression_data(
     drop_duplicates=False,
 ):
 
+    """Prepare an experimental table with the recorded ADR in its last column.
+
+    Parameters
+    ----------
+    df
+        Cleaned bookings including ADR and the guest and stay counts.
+    excluded_columns
+        Extra columns to remove alongside the leakage exclusions.
+    drop_duplicates
+        If true, remove repeated rows after excluding columns. ADR participates in this
+        comparison.
+
+    Returns
+    -------
+    A new table without zero rates. The command-line workflow below selects its own columns
+    and applies the stricter ADR threshold.
+    """
     df = df.loc[df["ADR"] != 0].copy()
 
     # Create our three engineered features
@@ -63,8 +85,15 @@ def prepare_regression_data(
     return regression_df
 
 
-def filter_no_duplicates_dataset(df):
-    return df.loc[(df["ADR"] > 10) & (df["Adults"] != 0)].copy()
+def filter_invalid_bookings(df):
+    """Keep the project's target population. Duplicate removal happens separately."""
+    eligible_rate = df["ADR"] > 10
+    has_adults = df["Adults"] != 0
+    return df.loc[eligible_rate & has_adults].copy()
+
+
+# Keep the original import available for existing experiments.
+filter_no_duplicates_dataset = filter_invalid_bookings
 
 
 def build_versioned_regression_dataset(
@@ -73,9 +102,24 @@ def build_versioned_regression_dataset(
     excluded_columns=None,
     drop_duplicates: bool = True,
 ):
-    """Build a versioned leakage-free regression dataset without overwriting originals.
+    """Write a separate experiment dataset with an arrival day index.
 
-    Preserves missing ``Children`` values for in-pipeline ``SimpleImputer``.
+    Parameters
+    ----------
+    input_path
+        Path to a cleaned CSV. Missing Children values survive for fold-specific
+        imputation.
+    output_path
+        CSV destination. Choose a separate path to preserve the input.
+    excluded_columns
+        Extra columns to omit. Defaults to TotalGuests and IsFamilyBooking.
+    drop_duplicates
+        Whether to remove repeats in prepare_regression_data.
+
+    Returns
+    -------
+    The table written to output_path. The main script also builds DayofBooking,
+    ArrivalMonth and ArrivalSeason for the current model schema.
     """
     excluded_columns = (
         ["TotalGuests", "IsFamilyBooking"]
@@ -88,13 +132,14 @@ def build_versioned_regression_dataset(
         excluded_columns=excluded_columns,
         drop_duplicates=drop_duplicates,
     )
-    filtered_df = filter_no_duplicates_dataset(regression_df)
+    filtered_df = filter_invalid_bookings(regression_df)
     filtered_df = add_days_since_day0(filtered_df)
     output_path.parent.mkdir(parents=True, exist_ok=True)
     filtered_df.to_csv(output_path, index=False)
     return filtered_df
 
 
+# Build the current 22-feature dataset from the versioned cleaner
 if __name__ == "__main__":
     import sys
 
@@ -110,7 +155,13 @@ if __name__ == "__main__":
 
     # The versioned cleaner preserves missing Children for fold-local imputation.
     cleaned = pd.read_csv(source)
-    dated = add_day_of_booking(add_days_since_day0(filter_no_duplicates_dataset(cleaned)))
-    regression_df = add_arrival_features(dated)[[*DATASET_FEATURE_COLUMNS, "ADR"]].drop_duplicates()
+    bookings = filter_invalid_bookings(cleaned)
+    bookings = add_days_since_day0(bookings)
+    bookings = add_day_of_booking(bookings)
+    bookings = add_arrival_features(bookings)
+
+    # Two rows may become identical once we remove unused columns.
+    saved_columns = [*DATASET_FEATURE_COLUMNS, "ADR"]
+    regression_df = bookings[saved_columns].drop_duplicates()
     regression_df.to_csv(DATASET_PATH, index=False)
     print(f"Saved {len(regression_df)} bookings to {DATASET_PATH}")

@@ -1,6 +1,6 @@
 """Step 3: weighted blend of the tree models using Optuna's best settings.
 
-Default weights: Random Forest 2, Gradient Boosting 1, XGBoost 1.
+Default weights: Random Forest 1, Gradient Boosting 1, XGBoost 2.
 """
 
 import argparse
@@ -15,7 +15,12 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from regression.metrics import cross_validate_folds, format_scores, score_folds, summarize_scores
+from regression.metrics import (
+    calculate_metrics_for_each_fold,
+    cross_validate_folds,
+    format_scores,
+    summarize_scores,
+)
 from regression.workflow import (
     BLEND_ARTIFACT,
     BLEND_REPORT,
@@ -27,7 +32,8 @@ from regression.workflow import (
 )
 
 BLEND_MODELS = ("Random Forest", "Gradient Boosting", "XGBoost")
-DEFAULT_WEIGHTS = (2, 1, 1)
+# Weights in the order of BLEND_MODELS: Random Forest 1, Gradient Boosting 1, XGBoost 2.
+DEFAULT_WEIGHTS = (1, 1, 2)
 
 
 class FittedPredictionBlend:
@@ -43,6 +49,7 @@ class FittedPredictionBlend:
 
 
 def normalize_weights(weights=DEFAULT_WEIGHTS):
+    """Convert relative votes to fractions. The default 1, 1, 2 gives 25%, 25%, 50%."""
     weights = np.asarray(weights, dtype=float)
     if (
         weights.shape != (3,)
@@ -61,19 +68,43 @@ def calculate_fold_metrics(y_true, y_pred, folds):
     if y_pred.shape != y_true.shape or not np.all(np.isfinite(y_pred)):
         raise ValueError("Validation predictions must be finite and match target shape.")
     folds = list(folds)
-    return score_folds(y_true, folds, [y_pred[validation] for _, validation in folds])
+    return calculate_metrics_for_each_fold(y_true, folds, [y_pred[validation] for _, validation in folds])
 
 
 def train_blend(X, y, folds, parameters, model_dir, weights=DEFAULT_WEIGHTS):
-    """Cross-validate the blend and save the fitted tuned members for inference."""
+    """Validate a weighted average of three complete price estimates.
+
+    Parameters
+    ----------
+    X
+        Training feature table matching the saved pipelines.
+    y
+        Actual training rates.
+    folds
+        Row positions shared across all three cross-validation runs.
+    parameters
+        Tuned settings keyed by model name, checked against the saved models.
+    model_dir
+        Folder containing the tuned pipelines and receiving the blend and its report.
+    weights
+        Relative votes for Random Forest, Gradient Boosting and XGBoost, in that order. The
+        default gives XGBoost half the vote.
+
+    Returns
+    -------
+    A report with member scores, blend scores and per-fold MAE. Validation uses fresh
+    clones. The saved blend contains the original fitted pipelines.
+    """
     weights = normalize_weights(weights)
     pipelines = {}
     for name in BLEND_MODELS:
         pipeline = load(model_dir / model_artifact_filename(name))
         fitted_params = pipeline.named_steps["model"].get_params()
-        if list(pipeline.feature_names_in_) != list(X.columns) or any(
-            fitted_params[key] != value for key, value in parameters[name].items()
-        ):
+        same_columns = list(pipeline.feature_names_in_) == list(X.columns)
+        matches_run = same_columns and all(
+            fitted_params[key] == value for key, value in parameters[name].items()
+        )
+        if not matches_run:
             raise ValueError(f"Saved {name} differs from this run. Run regression.tuning first.")
         pipelines[name] = pipeline
 
@@ -81,11 +112,18 @@ def train_blend(X, y, folds, parameters, model_dir, weights=DEFAULT_WEIGHTS):
     for name, pipeline in pipelines.items():
         print(f"Cross-validating {name}...", flush=True)
         predictions[name], _ = cross_validate_folds(pipeline, X, y, folds)
-        members[name] = summarize_scores(score_folds(y, folds, predictions[name]))
+        model_scores = calculate_metrics_for_each_fold(y, folds, predictions[name])
+        members[name] = summarize_scores(model_scores)
         print(format_scores(name, members[name]), flush=True)
 
-    blended = [np.column_stack(fold) @ weights for fold in zip(*predictions.values(), strict=True)]
-    fold_scores = score_folds(y, folds, blended)
+    # Match the same validation fold across the three models. Each row then
+    # holds one booking's three prices in the same order as the voting weights.
+    blended = []
+    for fold_predictions in zip(*predictions.values(), strict=True):
+        prices_by_model = np.column_stack(fold_predictions)
+        weighted_prices = prices_by_model @ weights
+        blended.append(weighted_prices)
+    fold_scores = calculate_metrics_for_each_fold(y, folds, blended)
     blend = summarize_scores(fold_scores)
 
     artifact = model_dir / BLEND_ARTIFACT
@@ -113,7 +151,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument(
         "--weights", nargs=3, type=float, metavar=("RF", "GB", "XGB"), default=DEFAULT_WEIGHTS,
-        help="Blend weights (default: 2 1 1).",
+        help="Blend weights (default: 1 1 2).",
     )
     parser.add_argument("--split-strategy", choices=SPLIT_STRATEGIES, default="random")
     parser.add_argument("--dataset", type=Path)
