@@ -6,6 +6,7 @@ from pathlib import Path
 import matplotlib.pyplot as plt
 import pandas as pd
 import seaborn as sns
+from matplotlib.patches import Patch
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(PROJECT_ROOT) not in sys.path:
@@ -125,6 +126,58 @@ def plot_adr_correlation(df, output_path):
     plt.close(figure)
 
 
+RESULTS_PATH = PROJECT_ROOT / "reports" / "regression" / "all_models_comparison.csv"
+MODEL_COMPARISON_PATH = PROJECT_ROOT / "reports" / "regression" / "model_comparison.png"
+
+# One colour per kind of model, in the fixed order of the reference palette.
+MODEL_GROUPS = (
+    ("Baseline", "#257de0", lambda name: name.endswith("Baseline") and not name.startswith("Residual")),
+    ("Tuned", "#f47230", lambda name: name.endswith("Tuned") and not name.startswith("Residual")),
+    ("Blend", "#00b894", lambda name: name == "Three-model Blend"),
+    ("Residual hybrid", "#f2a600", lambda name: name.startswith("Residual")),
+)
+
+
+def plot_model_results(results_path, output_path):
+    """Bar charts of validation MAE and test MAE for every model (lower is better)."""
+    results = pd.read_csv(results_path).sort_values("Validation MAE", ascending=False)
+    group_of = {
+        name: next((label, colour) for label, colour, belongs in MODEL_GROUPS if belongs(name))
+        for name in results["Model"]
+    }
+    ink, muted, grid = "#191919", "#666666", "#e7e7e7"
+
+    figure, axes = plt.subplots(1, 2, figsize=(14, 6.5), sharey=True)
+    for axis, split in zip(axes, ("Validation", "Test")):
+        values = results[f"{split} MAE"]
+        colours = [group_of[name][1] for name in results["Model"]]
+        axis.barh(results["Model"], values, color=colours, height=0.7)
+        for position, value in enumerate(values):
+            axis.text(value + 0.25, position, f"{value:.2f}", va="center", fontsize=9, color=ink)
+        axis.set_title(f"{split} MAE", loc="left", fontsize=12, color=ink)
+        axis.set_xlim(0, values.max() * 1.15)
+        axis.xaxis.grid(True, color=grid, linewidth=0.8)
+        axis.set_axisbelow(True)
+        axis.tick_params(colors=muted, length=0)
+        for side in ("top", "right", "left"):
+            axis.spines[side].set_visible(False)
+        axis.spines["bottom"].set_color("#c2c2c2")
+
+    best = results.loc[results["Validation MAE"].idxmin(), "Model"]
+    figure.suptitle(f"{best} has the lowest validation MAE", x=0.01, ha="left", fontsize=15, color=ink)
+    figure.text(0.01, 0.915, "Mean absolute error of the ADR prediction, lower is better. Models are sorted by validation MAE.",
+                ha="left", fontsize=10, color=muted)
+    handles = [Patch(color=colour, label=label) for label, colour, _ in MODEL_GROUPS]
+    figure.legend(handles=handles, loc="lower center", ncol=len(handles), frameon=False, labelcolor=muted)
+    figure.tight_layout(rect=(0, 0.06, 1, 0.9))
+
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    figure.savefig(output_path, dpi=150)
+    print(f"\nSaved model comparison graph to: {output_path}")
+    plt.show()
+    plt.close(figure)
+
+
 # Printed summaries
 def profile_long_lead_bookings(df, min_lead_time=500):
     """Print a summary of the bookings made more than min_lead_time days ahead."""
@@ -195,3 +248,5 @@ if __name__ == "__main__":
     plot_feature_vs_adr(df, ARTIFACT_DIR / "feature_vs_adr")
     plot_adr_by_children(df, ARTIFACT_DIR / "adr_by_children_boxplot.png")
     plot_adr_correlation(df, ARTIFACT_DIR / "adr_correlation.png")
+    if RESULTS_PATH.is_file():
+        plot_model_results(RESULTS_PATH, MODEL_COMPARISON_PATH)
