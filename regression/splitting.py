@@ -129,41 +129,42 @@ def make_chronological_cv_folds(
     # Partition rows into n_splits + 1 contiguous chunks aligned to unique day boundaries
     total = len(days)
     boundaries: list[int] = []
-    previous_day = 0
+    previous_day_index = 0
     for k in range(1, n_splits + 1):
-        target_idx = int(round(total * k / (n_splits + 1)))
-        target_day = int(np.searchsorted(day_starts, min(target_idx, total - 1), side="right") - 1)
+        target_row = int(round(total * k / (n_splits + 1)))
+        target_row = min(target_row, total - 1)
+        target_day = int(np.searchsorted(day_starts, target_row, side="right") - 1)
         # Keep an initial training day and reserve enough days for every remaining fold.
         last_boundary_day = len(unique_days) - (n_splits - k) - 1
-        previous_day = min(max(target_day, previous_day + 1), last_boundary_day)
-        boundaries.append(int(day_starts[previous_day]))
+        previous_day_index = min(max(target_day, previous_day_index + 1), last_boundary_day)
+        boundaries.append(int(day_starts[previous_day_index]))
 
     folds: list[tuple[np.ndarray, np.ndarray]] = []
     fold_info: list[dict[str, Any]] = []
-    for fold_idx in range(n_splits):
-        train_end = boundaries[fold_idx]
+    for fold_index in range(n_splits):
+        train_end = boundaries[fold_index]
         val_start = train_end
-        val_end = boundaries[fold_idx + 1] if fold_idx + 1 < n_splits else total
+        val_end = boundaries[fold_index + 1] if fold_index + 1 < n_splits else total
         train_indices = np.arange(0, train_end, dtype=int)
-        val_indices = np.arange(val_start, val_end, dtype=int)
+        validation_indices = np.arange(val_start, val_end, dtype=int)
 
         max_train_day = int(days[train_indices[-1]])
-        min_val_day = int(days[val_indices[0]])
+        min_val_day = int(days[validation_indices[0]])
         if max_train_day >= min_val_day:
             raise AssertionError(
-                f"Chronological CV boundary violation in fold {fold_idx + 1}: "
+                f"Chronological CV boundary violation in fold {fold_index + 1}: "
                 f"max_train_day={max_train_day} >= min_val_day={min_val_day}"
             )
-        folds.append((train_indices, val_indices))
+        folds.append((train_indices, validation_indices))
         fold_info.append(
             {
-                "fold": fold_idx + 1,
+                "fold": fold_index + 1,
                 "train_samples": int(len(train_indices)),
-                "val_samples": int(len(val_indices)),
+                "val_samples": int(len(validation_indices)),
                 "train_start": day_offset_to_iso(int(days[train_indices[0]])),
                 "train_end": day_offset_to_iso(max_train_day),
                 "val_start": day_offset_to_iso(min_val_day),
-                "val_end": day_offset_to_iso(int(days[val_indices[-1]])),
+                "val_end": day_offset_to_iso(int(days[validation_indices[-1]])),
             }
         )
     return folds, fold_info
@@ -179,21 +180,26 @@ def make_split_bundle(
     *,
     training_only: bool = False,
 ) -> SplitBundle | tuple[pd.DataFrame, pd.Series, list[tuple[np.ndarray, np.ndarray]]]:
-    """Create the project split, optionally returning only training data and folds."""
+    """Reserve a test set, then make validation folds within the training rows.
+
+    Random splits individual bookings. Group keeps related bookings together.
+    Chronological uses earlier bookings to predict later ones. With training_only
+    enabled, return just X_train, y_train and the fold positions.
+    """
     drop_columns = list(drop_columns or [])
     feature_columns = [c for c in df.columns if c != "ADR" and c not in drop_columns]
 
     if strategy == "random":
-        train_idx, test_idx = train_test_split(
+        train_indices, test_indices = train_test_split(
             np.arange(len(df)), test_size=test_size, random_state=random_state
         )
-        train_df = df.iloc[train_idx].reset_index(drop=True)
+        train_df = df.iloc[train_indices].reset_index(drop=True)
         X_train, y_train = train_df[feature_columns], train_df["ADR"]
-        kf = KFold(n_splits=n_splits, shuffle=True, random_state=random_state)
-        cv_folds = list(kf.split(X_train, y_train))
+        random_folds = KFold(n_splits=n_splits, shuffle=True, random_state=random_state)
+        cv_folds = list(random_folds.split(X_train, y_train))
         if training_only:
             return X_train, y_train, cv_folds
-        test_df = df.iloc[test_idx].reset_index(drop=True)
+        test_df = df.iloc[test_indices].reset_index(drop=True)
         X_test, y_test = test_df[feature_columns], test_df["ADR"]
         metadata = {
             "strategy": "random",
@@ -208,32 +214,34 @@ def make_split_bundle(
 
     if strategy == "group":
         group_ids = build_booking_group_ids(df)
-        gss = GroupShuffleSplit(
+        group_splitter = GroupShuffleSplit(
             n_splits=1, test_size=test_size, random_state=random_state
         )
-        train_idx, test_idx = next(gss.split(group_ids, groups=group_ids))
+        train_indices, test_indices = next(group_splitter.split(group_ids, groups=group_ids))
 
-        train_groups = set(group_ids.iloc[train_idx])
-        test_groups = set(group_ids.iloc[test_idx])
+        train_groups = set(group_ids.iloc[train_indices])
+        test_groups = set(group_ids.iloc[test_indices])
         if train_groups & test_groups:
             raise AssertionError("Group leakage detected between train and test splits.")
 
-        train_df = df.iloc[train_idx].reset_index(drop=True)
+        train_df = df.iloc[train_indices].reset_index(drop=True)
         X_train, y_train = train_df[feature_columns], train_df["ADR"]
         assert "BookingGroupID" not in X_train.columns
-        groups_train = group_ids.iloc[train_idx].reset_index(drop=True)
+        groups_train = group_ids.iloc[train_indices].reset_index(drop=True)
 
-        gkf = GroupKFold(n_splits=n_splits)
-        cv_folds = list(gkf.split(X_train, y_train, groups=groups_train))
-        for fold_idx, (f_tr, f_va) in enumerate(cv_folds, start=1):
-            if set(groups_train.iloc[f_tr]) & set(groups_train.iloc[f_va]):
+        group_folds = GroupKFold(n_splits=n_splits)
+        cv_folds = list(group_folds.split(X_train, y_train, groups=groups_train))
+        for fold_index, (fold_train_indices, fold_validation_indices) in enumerate(cv_folds, start=1):
+            fold_train_groups = set(groups_train.iloc[fold_train_indices])
+            fold_validation_groups = set(groups_train.iloc[fold_validation_indices])
+            if fold_train_groups & fold_validation_groups:
                 raise AssertionError(
-                    f"Group leakage detected in GroupKFold fold {fold_idx}."
+                    f"Group leakage detected in GroupKFold fold {fold_index}."
                 )
 
         if training_only:
             return X_train, y_train, cv_folds
-        test_df = df.iloc[test_idx].reset_index(drop=True)
+        test_df = df.iloc[test_indices].reset_index(drop=True)
         X_test, y_test = test_df[feature_columns], test_df["ADR"]
         group_summary = summarize_booking_groups(df, group_ids)
         metadata = {
@@ -261,6 +269,7 @@ def make_split_bundle(
         days = ordered["_DayOfBooking"].to_numpy()
         target_train_count = int(round(len(ordered) * (1.0 - test_size)))
         cutoff_day = int(days[target_train_count])
+        # Put the entire cutoff day in the test set, even if that shifts the ratio.
         split_pos = int(np.searchsorted(days, cutoff_day, side="left"))
 
         max_train_day = int(days[split_pos - 1])

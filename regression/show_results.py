@@ -21,11 +21,16 @@ GROUPS = (
 )
 
 
+def model_group(model_name):
+    """Find the display group for a model in the comparison report."""
+    return next(group for group, belongs in GROUPS if belongs(model_name))
+
+
 def split_table(results, split):
     """One split: MAE, RMSE and R2 for every model, with a group label."""
     table = results[["Model", f"{split} MAE", f"{split} RMSE", f"{split} R2"]].copy()
     table.columns = ["Model", "MAE", "RMSE", "R2"]
-    table.insert(0, "Group", [next(group for group, belongs in GROUPS if belongs(name)) for name in table["Model"]])
+    table.insert(0, "Group", [model_group(name) for name in table["Model"]])
     return table.round({"MAE": 2, "RMSE": 2, "R2": 3})
 
 

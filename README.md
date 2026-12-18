@@ -32,7 +32,7 @@ python -m regression.train_baseline   # 1. 5-fold CV of every model, baseline se
 python -m regression.tuning           # 2. Optuna: Linear Regression 2 trials, tree models 10 each
 python -m regression.blending         # 3. blend Random Forest 2, Gradient Boosting 1, XGBoost 1
 python -m regression.residual_learning_baseline   # 4. residual hybrid CV (training data only)
-python -m regression.residual_tunning # 5. tune the residual Random Forest for 10 trials
+python -m regression.residual_tuning # 5. tune the residual Random Forest for 10 trials
 ```
 
 ### Test-set evaluation

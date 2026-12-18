@@ -13,7 +13,12 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from regression.metrics import cross_validate_folds, format_scores, score_folds, summarize_scores
+from regression.metrics import (
+    calculate_metrics_for_each_fold,
+    cross_validate_folds,
+    format_scores,
+    summarize_scores,
+)
 from regression.models import build_regression_pipeline, get_baseline_regression_models
 from regression.workflow import (
     SPLIT_STRATEGIES,
@@ -43,7 +48,8 @@ def main():
         print(f"\nCross-validating {name} ({len(folds)}-fold, {args.split_strategy} split)...", flush=True)
         pipeline = build_regression_pipeline(X, models[name])
         predictions, times = cross_validate_folds(pipeline, X, y, folds)
-        scores = summarize_scores(score_folds(y, folds, predictions))
+        fold_scores = calculate_metrics_for_each_fold(y, folds, predictions)
+        scores = summarize_scores(fold_scores)
         print(format_scores(name, scores), flush=True)
 
         start = perf_counter()

@@ -10,6 +10,7 @@ from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
 
 
 def compute_metrics(y_true, y_pred):
+    """Compare predicted rates with actual ADR. Negative signed errors mean underpricing."""
     errors = np.asarray(y_pred) - np.asarray(y_true)
     return {
         "MAE": float(mean_absolute_error(y_true, y_pred)),
@@ -29,24 +30,31 @@ def make_test_results_table(actual, predictions):
     return pd.DataFrame(rows)
 
 
-def score_folds(y, folds, predictions):
+def calculate_metrics_for_each_fold(y, folds, predictions):
     """One array of scores per metric, with one entry per validation fold."""
     y = np.asarray(y)
-    scores = [
-        compute_metrics(y[validation], prediction)
-        for (_, validation), prediction in zip(folds, predictions, strict=True)
-    ]
+    scores = []
+    for (_, validation_indices), fold_predictions in zip(folds, predictions, strict=True):
+        actual_rates = y[validation_indices]
+        scores.append(compute_metrics(actual_rates, fold_predictions))
+
     return {name: np.array([fold[name] for fold in scores]) for name in scores[0]}
 
 
+# Backward-compatible names for scripts that import the original helpers.
+score_folds = calculate_metrics_for_each_fold
+
+
 def summarize_scores(fold_scores):
+    """Return the average and spread across validation folds for each metric."""
     return {
         name: {"mean": float(scores.mean()), "std": float(scores.std())}
         for name, scores in fold_scores.items()
     }
 
 
-def _fit_fold(estimator, X, y, train, validation):
+def _train_and_predict_single_fold(estimator, X, y, train, validation):
+    """Start fresh so a fold cannot reuse preprocessing or trees from a previous fit."""
     estimator = clone(estimator)
     start = perf_counter()
     estimator.fit(X.iloc[train], y.iloc[train])
@@ -54,13 +62,15 @@ def _fit_fold(estimator, X, y, train, validation):
     return estimator.predict(X.iloc[validation]), fit_time
 
 
+_fit_fold = _train_and_predict_single_fold
+
+
 def cross_validate_folds(estimator, X, y, folds, jobs=None):
     """Fit a fresh copy on each training fold and predict its validation fold.
 
     Preprocessing is inside the estimator, so it only sees the training fold.
-    Multi-threaded models (those with an ``n_jobs`` setting) train the folds one
-    at a time; single-threaded ones (Gradient Boosting, MLP) train them in
-    parallel. Returns (predictions per fold, fit time per fold).
+    When the model already uses multiple workers, process folds one at a
+    time to avoid competing for the same CPU cores. Returns (predictions per fold, fit time per fold).
     """
     if jobs is None:
         multithreaded = any(
@@ -69,7 +79,7 @@ def cross_validate_folds(estimator, X, y, folds, jobs=None):
         )
         jobs = 1 if multithreaded else len(folds)
     results = Parallel(n_jobs=jobs)(
-        delayed(_fit_fold)(estimator, X, y, train, validation)
+        delayed(_train_and_predict_single_fold)(estimator, X, y, train, validation)
         for train, validation in folds
     )
     predictions, times = zip(*results)

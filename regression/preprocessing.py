@@ -1,6 +1,11 @@
+"""Prepare ADR datasets. The command-line path selects the current model columns.
+
+The versioned dataset helper supports experiments with other column sets.
+"""
+
+from pathlib import Path
 
 import pandas as pd
-from pathlib import Path
 
 try:
     from .features import (
@@ -36,6 +41,7 @@ def prepare_regression_data(
     drop_duplicates=False,
 ):
 
+    """Remove zero rates and excluded inputs, keeping ADR last for saving."""
     df = df.loc[df["ADR"] != 0].copy()
 
     # Create our three engineered features
@@ -63,8 +69,15 @@ def prepare_regression_data(
     return regression_df
 
 
-def filter_no_duplicates_dataset(df):
-    return df.loc[(df["ADR"] > 10) & (df["Adults"] != 0)].copy()
+def filter_invalid_bookings(df):
+    """Keep the project's target population. Duplicate removal happens separately."""
+    eligible_rate = df["ADR"] > 10
+    has_adults = df["Adults"] != 0
+    return df.loc[eligible_rate & has_adults].copy()
+
+
+# Keep the original import available for existing experiments.
+filter_no_duplicates_dataset = filter_invalid_bookings
 
 
 def build_versioned_regression_dataset(
@@ -88,7 +101,7 @@ def build_versioned_regression_dataset(
         excluded_columns=excluded_columns,
         drop_duplicates=drop_duplicates,
     )
-    filtered_df = filter_no_duplicates_dataset(regression_df)
+    filtered_df = filter_invalid_bookings(regression_df)
     filtered_df = add_days_since_day0(filtered_df)
     output_path.parent.mkdir(parents=True, exist_ok=True)
     filtered_df.to_csv(output_path, index=False)
@@ -110,7 +123,13 @@ if __name__ == "__main__":
 
     # The versioned cleaner preserves missing Children for fold-local imputation.
     cleaned = pd.read_csv(source)
-    dated = add_day_of_booking(add_days_since_day0(filter_no_duplicates_dataset(cleaned)))
-    regression_df = add_arrival_features(dated)[[*DATASET_FEATURE_COLUMNS, "ADR"]].drop_duplicates()
+    bookings = filter_invalid_bookings(cleaned)
+    bookings = add_days_since_day0(bookings)
+    bookings = add_day_of_booking(bookings)
+    bookings = add_arrival_features(bookings)
+
+    # Two rows may become identical once we remove unused columns.
+    saved_columns = [*DATASET_FEATURE_COLUMNS, "ADR"]
+    regression_df = bookings[saved_columns].drop_duplicates()
     regression_df.to_csv(DATASET_PATH, index=False)
     print(f"Saved {len(regression_df)} bookings to {DATASET_PATH}")

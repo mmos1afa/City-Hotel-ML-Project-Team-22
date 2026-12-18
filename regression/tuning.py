@@ -19,8 +19,14 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from regression.metrics import cross_validate_folds, format_scores, score_folds, summarize_scores
+from regression.metrics import (
+    calculate_metrics_for_each_fold,
+    cross_validate_folds,
+    format_scores,
+    summarize_scores,
+)
 from regression.models import (
+    BASELINE_PARAMETERS,
     build_regression_model,
     build_regression_pipeline,
     get_regression_models,
@@ -42,39 +48,14 @@ TRIALS_PER_MODEL = {
 }
 RESULTS_NAME = "optuna_results.csv"
 RANDOM_FOREST_DEPTHS = (4, 6, 8, 10)
-# Baseline values for every parameter Optuna varies. For XGBoost, use the
-# effective booster defaults that the scikit-learn wrapper leaves unset.
+# Only the four models in TRIALS_PER_MODEL participate in the search.
 BASELINE_TRIALS = {
-    "Linear Regression": {"fit_intercept": True},
-    "Random Forest": {
-        "n_estimators": 100,
-        "max_depth": 6,
-        "min_samples_split": 2,
-        "min_samples_leaf": 1,
-        "max_features": 1.0,
-    },
-    "Gradient Boosting": {
-        "n_estimators": 100,
-        "learning_rate": 0.1,
-        "max_depth": 3,
-        "min_samples_split": 2,
-        "min_samples_leaf": 1,
-        "subsample": 1.0,
-    },
-    "XGBoost": {
-        "n_estimators": 100,
-        "learning_rate": 0.3,
-        "max_depth": 6,
-        "min_child_weight": 1,
-        "subsample": 1.0,
-        "colsample_bytree": 1.0,
-        "reg_alpha": 0.0,
-        "reg_lambda": 1.0,
-    },
+    name: BASELINE_PARAMETERS[name].copy() for name in TRIALS_PER_MODEL
 }
 
 
 def suggest_regression_parameters(trial, model_name):
+    """Choose one candidate configuration within the search ranges for this model."""
     if model_name == "Linear Regression":
         return {
             "fit_intercept": trial.suggest_categorical(
@@ -129,10 +110,18 @@ def suggest_regression_parameters(trial, model_name):
 
 
 def tune_model(model_name, X, y, folds, n_trials):
+    """Compare candidate settings on the same folds and minimize validation MAE."""
+
     def objective(trial):
-        model = build_regression_model(model_name, suggest_regression_parameters(trial, model_name))
-        predictions, _ = cross_validate_folds(build_regression_pipeline(X, model), X, y, folds)
-        scores = summarize_scores(score_folds(y, folds, predictions))
+        parameters = suggest_regression_parameters(trial, model_name)
+        model = build_regression_model(model_name, parameters)
+        pipeline = build_regression_pipeline(X, model)
+
+        predictions, _ = cross_validate_folds(pipeline, X, y, folds)
+        fold_scores = calculate_metrics_for_each_fold(y, folds, predictions)
+        scores = summarize_scores(fold_scores)
+
+        # Record every metric for reporting. Only mean MAE guides the search.
         for metric, statistics in scores.items():
             for statistic, value in statistics.items():
                 trial.set_user_attr(f"cv_{metric}_{statistic}", value)
@@ -141,11 +130,13 @@ def tune_model(model_name, X, y, folds, n_trials):
     study = optuna.create_study(
         direction="minimize", sampler=optuna.samplers.TPESampler(seed=RANDOM_STATE)
     )
-    first_trial = BASELINE_TRIALS[model_name]
+    first_trial = BASELINE_TRIALS[model_name].copy()
     if model_name == "Random Forest":
-        first_trial = {**first_trial, "max_depth": max(RANDOM_FOREST_DEPTHS)}
+        # The baseline has depth 6. The first trial uses the deepest candidate.
+        first_trial["max_depth"] = max(RANDOM_FOREST_DEPTHS)
     study.enqueue_trial(first_trial)
     if model_name == "Linear Regression":
+        # Try each possible intercept setting exactly once.
         study.enqueue_trial({"fit_intercept": False})
         n_trials = TRIALS_PER_MODEL[model_name]
     study.optimize(objective, n_trials=n_trials)
@@ -202,7 +193,9 @@ def main():
         print(format_scores(model_name, best))
         print(f"Best hyperparameters: {study.best_params}", flush=True)
         best_model = build_regression_model(model_name, study.best_params)
-        pipeline = build_regression_pipeline(bundle.X_train, best_model).fit(bundle.X_train, bundle.y_train)
+        # Refit the winner on the complete training split for later predictions.
+        pipeline = build_regression_pipeline(bundle.X_train, best_model)
+        pipeline.fit(bundle.X_train, bundle.y_train)
         dump(pipeline, directory / model_artifact_filename(model_name))
 
     print(f"\nBest hyperparameters saved to: {directory / BEST_PARAMETERS_NAME}")

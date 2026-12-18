@@ -1,3 +1,5 @@
+"""Shared dataset, split settings, saved model paths and result locations."""
+
 import argparse
 import json
 from hashlib import sha256
@@ -75,6 +77,7 @@ def resolve_dataset_path(split_strategy, dataset=None):
 
 
 def load_split_bundle(split_strategy, dataset=None, *, training_only=False):
+    """Read the selected bookings and apply the same split settings across scripts."""
     dataset_path = resolve_dataset_path(split_strategy, dataset)
     return make_split_bundle(
         load_regression_data(dataset_path),
@@ -97,6 +100,7 @@ def get_run_dir(root, split_strategy, dataset=None):
 
 
 def get_model_dir(workflow_name, split_strategy="random", dataset=None):
+    """Keep trained models separate for each dataset, workflow and split strategy."""
     root = get_run_dir(ARTIFACT_DIR, split_strategy, dataset)
     dirname = (
         workflow_name
@@ -111,7 +115,8 @@ def model_artifact_filename(model_name):
 
 
 def get_model_artifact_path(workflow_name, model_name, split_strategy="random", dataset=None):
-    return get_model_dir(workflow_name, split_strategy, dataset) / model_artifact_filename(model_name)
+    directory = get_model_dir(workflow_name, split_strategy, dataset)
+    return directory / model_artifact_filename(model_name)
 
 
 def load_best_parameters(model_dir, model_names):

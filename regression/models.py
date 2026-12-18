@@ -1,3 +1,9 @@
+"""Construct ADR learners and their preprocessing pipelines.
+
+Baseline training uses BASELINE_PARAMETERS. The timing and hybrid test
+scripts use recorded settings. Optuna writes new search results to disk.
+"""
+
 from sklearn.compose import ColumnTransformer
 from sklearn.ensemble import GradientBoostingRegressor, RandomForestRegressor
 from sklearn.impute import SimpleImputer
@@ -70,8 +76,8 @@ BASELINE_PARAMETERS = {
 }
 
 
-# Tuned settings found by regression.tuning on the 22 features (random split).
-# For reading: the saved tuned models come from best_hyperparameters.json.
+# Snapshot of the 22-feature random split used by time_models.py.
+# New tuning runs update best_hyperparameters.json independently.
 TUNED_PARAMETERS = {
     "Linear Regression": {
         "fit_intercept": False,
@@ -104,19 +110,10 @@ TUNED_PARAMETERS = {
 }
 
 
-# ===== Residual Hybrid Tuned settings (used by regression.test_residual) =====
-# Model 1: XGBoost predicts ADR. Values found by regression.tuning.
-RESIDUAL_HYBRID_TUNED_XGBOOST = {
-    "n_estimators": 200,
-    "learning_rate": 0.2536999076681772,
-    "max_depth": 5,
-    "min_child_weight": 6,
-    "subsample": 0.6624074561769746,
-    "colsample_bytree": 0.662397808134481,
-    "reg_alpha": 0.2904180608409973,
-    "reg_lambda": 5.3994844097874335,
-}
-# Model 2: Random Forest predicts XGBoost's errors. Found by regression.residual_tunning,
+# The hybrid starts with the same tuned XGBoost price estimate.
+RESIDUAL_HYBRID_TUNED_XGBOOST = TUNED_PARAMETERS["XGBoost"].copy()
+
+# Model 2: Random Forest predicts XGBoost's errors. Found by regression.residual_tuning,
 # with max_depth searched over 6 and 12.
 RESIDUAL_HYBRID_TUNED_FOREST = {
     "n_estimators": 150,
@@ -146,34 +143,37 @@ def get_baseline_regression_models():
 
 
 def build_regression_pipeline(X_train, model=None):
-    """
-    Builds a full ML pipeline with preprocessing and an baseline regressor.
-    Ensures preprocessing parameters are fitted ONLY on training data.
+    """Build an unfitted pipeline for a table of booking features.
+
+    X_train supplies the column types. Each fold learns its own medians,
+    scales and category labels when the pipeline is fitted on training rows.
     """
     if model is None:
         model = LinearRegression()
 
-    num_cols = X_train.select_dtypes(include=['int64', 'float64']).columns.tolist()
-    cat_cols = X_train.select_dtypes(include=['object', 'category', 'string']).columns.tolist()
+    numeric_columns = X_train.select_dtypes(include=['int64', 'float64']).columns.tolist()
+    categorical_columns = X_train.select_dtypes(
+        include=['object', 'category', 'string']
+    ).columns.tolist()
 
-    num_pipeline = Pipeline([
+    # A missing count gets the training median before scaling.
+    numeric_pipeline = Pipeline([
         ('imputer', SimpleImputer(strategy='median')),
         ('scaler', StandardScaler())
     ])
 
-    cat_pipeline = Pipeline([
+    # An unseen category produces zeros in that feature's indicator columns.
+    categorical_pipeline = Pipeline([
         ('imputer', SimpleImputer(strategy='most_frequent')),
         ('encoder', OneHotEncoder(handle_unknown='ignore', sparse_output=False))
     ])
 
     preprocessor = ColumnTransformer(transformers=[
-        ('num', num_pipeline, num_cols),
-        ('cat', cat_pipeline, cat_cols)
+        ('num', numeric_pipeline, numeric_columns),
+        ('cat', categorical_pipeline, categorical_columns)
     ])
 
-    full_pipeline = Pipeline([
+    return Pipeline([
         ('preprocessor', preprocessor),
         ('model', model)
     ])
-
-    return full_pipeline
