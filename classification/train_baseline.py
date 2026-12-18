@@ -14,8 +14,10 @@ from sklearn.ensemble import (
 from sklearn.base import BaseEstimator, ClassifierMixin
 from sklearn.calibration import CalibratedClassifierCV
 from sklearn.inspection import permutation_importance
+from sklearn.neural_network import MLPClassifier
 from sklearn.svm import SVC
 
+from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import (
     accuracy_score, average_precision_score, f1_score,
     precision_score, recall_score, roc_auc_score,
@@ -33,7 +35,7 @@ from classification.split import (
 )
 
 from classification.features import (
-    ALL_CANDIDATE_FEATURES,
+    ALL_CANDIDATE_FEATURES, CATEGORICAL_FEATURES, EXTRA_CATEGORICAL_FEATURES,
 )
 
 
@@ -42,9 +44,12 @@ TABLES = ROOT / "outputs" / "classification" / "tables"
 FIGURES = ROOT / "outputs" / "classification" / "figures"
 
 MODEL_ENCODINGS = {
+    "logreg": "onehot",
     "random_forest": "onehot",
     "hist_gradient_boosting": "native",
+    "mlp": "onehot",
     "svm_rbf": "onehot",
+    "catboost": "categorical",
 }
 MODELS_TO_RUN = list(MODEL_ENCODINGS)
 SVM_CALIBRATION_FOLDS = 3
@@ -115,7 +120,13 @@ def build_model(
         model = Pipeline([("classifier", GroupedCalibratedSVC())])
         return model.set_params(**params) if params else model
 
-    if model_name == "random_forest":
+    if model_name == "logreg":
+
+        classifier = LogisticRegression(
+            max_iter=1000
+        )
+
+    elif model_name == "random_forest":
 
         classifier = RandomForestClassifier(
             random_state=42,
@@ -126,6 +137,24 @@ def build_model(
 
         classifier = HistGradientBoostingClassifier(
             random_state=42
+        )
+
+    elif model_name == "mlp":
+        classifier = MLPClassifier(
+            hidden_layer_sizes=(64, 32), activation="relu", solver="adam",
+            random_state=42, early_stopping=True,
+        )
+
+    elif model_name == "catboost":
+        from catboost import CatBoostClassifier
+
+        features = ALL_CANDIDATE_FEATURES if selected_features is None else selected_features
+        categorical = [f for f in features if f in CATEGORICAL_FEATURES + EXTRA_CATEGORICAL_FEATURES]
+        classifier = CatBoostClassifier(
+            iterations=500, depth=6, learning_rate=0.05,
+            loss_function="Logloss", eval_metric="AUC", random_seed=42,
+            verbose=False, allow_writing_files=False, cat_features=categorical,
+            thread_count=4,
         )
 
     preprocessor = build_preprocessor(
@@ -211,15 +240,21 @@ SELECTION_THRESHOLD = 0.50
 
 # Ranking budgets; only SVM selection training is capped because RBF fitting is expensive.
 SELECTION_SETTINGS = {
+    "logreg": {"repeats": 3, "max_rows": 5000, "inner_count": 3, "rf_trees": 100},
     "random_forest": {"repeats": 1, "max_rows": 1000, "inner_count": 2, "rf_trees": 40},
     "hist_gradient_boosting": {"repeats": 3, "max_rows": 5000, "inner_count": 3, "rf_trees": 100},
+    "mlp": {"repeats": 1, "max_rows": 1500, "inner_count": 2},
     "svm_rbf": {"repeats": 1, "max_rows": 1000, "inner_count": 2, "fit_max_rows": 6000},
+    "catboost": {"repeats": 1, "max_rows": 1500, "inner_count": 2},
 }
 
 
 def _selection_parameters(model_name, rf_trees):
     if model_name == "random_forest":
         return {"classifier__n_estimators": rf_trees}
+    if model_name == "catboost":
+        # A cheaper fixed ranking fit; full tuning uses the configured iteration range.
+        return {"classifier__iterations": 150}
     return None
 
 
@@ -295,7 +330,11 @@ def _rank_and_select(model_name, X, y, folds, repeats, max_rows, rf_trees=100, f
         )
         importance = permutation_importance(
             model, importance_X, importance_y,
-            scoring="roc_auc", n_repeats=repeats,
+            scoring=(
+                (lambda estimator, data, labels: roc_auc_score(labels, _probabilities(estimator, data)))
+                if model_name == "catboost" else "roc_auc"
+            ),
+            n_repeats=repeats,
             random_state=SELECTION_SEED + number, n_jobs=1,
         )
         if not np.isfinite(importance.importances).all():

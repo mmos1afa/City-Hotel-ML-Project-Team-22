@@ -55,14 +55,16 @@ SELECTED_DIR = TABLES / "feature_selection"
 SELECTED_TUNING_DIR = SELECTED_DIR / "tuning"
 SELECTED_CONFIG_PATH = SELECTED_TUNING_DIR / "retuned_best_configs.json"
 SELECTED_TRIALS = {
-    "random_forest": 10, "hist_gradient_boosting": 30, "svm_rbf": 8,
+    "logreg": 15, "random_forest": 10, "hist_gradient_boosting": 30,
+    "mlp": 15, "svm_rbf": 8, "catboost": 15,
 }
 GAP_WARNING = 0.01
 MAX_OVERFITTING_GAP = 0.02  # Hard limit for selecting tuned hyperparameters.
 
 # Explicit reference trial (trial 0) from the pre-selection tuning experiment.
 # Reevaluate on current features; no dependency on historical output files.
-REFERENCE_TRIAL = {'random_forest': {'n_estimators': 200,
+REFERENCE_TRIAL = {'logreg': {'C': 0.1, 'class_weight': 'balanced'},
+ 'random_forest': {'n_estimators': 200,
                    'min_samples_split': 18,
                    'min_samples_leaf': 1,
                    'max_features': 0.2,
@@ -78,7 +80,10 @@ REFERENCE_TRIAL = {'random_forest': {'n_estimators': 200,
                             'max_features': 0.5}}
 
 REFERENCE_TRIAL.update({
+    "mlp": {"alpha": 0.0001, "learning_rate_init": 0.001, "batch_size": "auto"},
     "svm_rbf": {"C": 1.0, "gamma": 0.01, "class_weight": None},
+    "catboost": {"depth": 6, "learning_rate": 0.05, "iterations": 500,
+                 "l2_leaf_reg": 3.0, "random_strength": 1.0},
 })
 
 
@@ -144,7 +149,16 @@ def selected_cv(model_name, config, X, y, folds, params):
 
 
 def suggest_parameters(trial, model_name):
-    if model_name == "random_forest":
+    if model_name == "logreg":
+        params = {
+            "C": trial.suggest_float(
+                "C", 0.001, 100.0, log=True
+            ),
+            "class_weight": trial.suggest_categorical(
+                "class_weight", [None, "balanced"]
+            ),
+        }
+    elif model_name == "random_forest":
         params = {
             "n_estimators": trial.suggest_int(
                 "n_estimators", 100, 300, step=50
@@ -196,11 +210,25 @@ def suggest_parameters(trial, model_name):
                 "max_features", 0.5, 1.0, step=0.1
             ),
         }
+    elif model_name == "mlp":
+        params = {
+            "alpha": trial.suggest_float("alpha", 1e-5, 1e-1, log=True),
+            "learning_rate_init": trial.suggest_float("learning_rate_init", 1e-4, 1e-2, log=True),
+            "batch_size": trial.suggest_categorical("batch_size", ["auto", 64, 128, 256]),
+        }
     elif model_name == "svm_rbf":
         params = {
             "C": trial.suggest_float("C", 0.01, 10.0, log=True),
             "gamma": trial.suggest_float("gamma", 1e-4, 1.0, log=True),
             "class_weight": trial.suggest_categorical("class_weight", [None, "balanced"]),
+        }
+    elif model_name == "catboost":
+        params = {
+            "depth": trial.suggest_int("depth", 4, 8),
+            "learning_rate": trial.suggest_float("learning_rate", 0.02, 0.15, log=True),
+            "iterations": trial.suggest_int("iterations", 200, 800, step=100),
+            "l2_leaf_reg": trial.suggest_float("l2_leaf_reg", 1.0, 30.0, log=True),
+            "random_strength": trial.suggest_float("random_strength", 0.0, 5.0),
         }
     else:
         raise ValueError(f"Unknown model: {model_name}")
@@ -299,6 +327,7 @@ def tune_selected_model(model_name, config, X, y, folds, n_trials, fingerprints)
         "random_seed": SEED,
         "sklearn_version": sklearn.__version__,
         "optuna_version": version("optuna"),
+        **({"catboost_version": version("catboost")} if model_name == "catboost" else {}),
         "threshold": DECISION_THRESHOLD,
         "cv_limitation": "Feature list was chosen on development; tuning CV is selection-dependent.",
     }
