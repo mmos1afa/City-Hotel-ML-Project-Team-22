@@ -1,99 +1,165 @@
-"""Reproducible classification holdout and cross-validation fold definitions.
+"""One common holdout and two stages of grouped development cross-validation."""
 
-Run from the repository root: python -m classification.split
-No models or preprocessing are fitted by this file.
-"""
-
+from hashlib import sha256
+from io import BytesIO
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 
+import numpy as np
 import pandas as pd
-from sklearn.model_selection import (
-    StratifiedGroupKFold,
-    StratifiedKFold,
-    train_test_split,
+from sklearn.model_selection import StratifiedGroupKFold
+
+from classification.features import (
+    ALL_CANDIDATE_FEATURES,
+    DATA_PATH,
+    select_classification_features,
 )
 
-from classification.features import (select_classification_features)
-
 ROOT = Path(__file__).resolve().parents[1]
-DATA_PATH = ROOT / "data" / "cleaned" / "H2_cleaned2.csv"
-OUTPUT_PATH = ROOT / "outputs" / "classification" / "tables"
+MANIFEST_PATH = ROOT / "outputs/classification/tables/grouped_split_manifest.csv"
 SEED = 42
-TEST_SIZE = 0.20
 N_FOLDS = 5
 
 
-def split_data(X, y):
-    """Reserve a stratified 20% holdout; return 80% development and 20% test."""
-    return train_test_split(
-        X, y, test_size=TEST_SIZE, random_state=SEED, stratify=y 
-    )#stratify tells the function to split the data based on y (iscanceled) so that the proportion of canceled and not canceled bookings is the same in both the development and test sets.
+def current_data_fingerprints():
+    return {
+        "dataset_sha256": sha256(DATA_PATH.read_bytes()).hexdigest(),
+        "manifest_sha256": sha256(MANIFEST_PATH.read_bytes()).hexdigest(),
+    }
 
+
+def read_dataset(path=DATA_PATH):
+    source_bytes = Path(path).read_bytes()
+    source = pd.read_csv(BytesIO(source_bytes), skipinitialspace=True)
+    X, y = select_classification_features(source)
+    return X, y, sha256(source_bytes).hexdigest()
 
 
 def get_feature_groups(X):
-    """Give identical rows of selected predictors the same group ID."""
-    patterns = pd.MultiIndex.from_frame(X)
-    group_ids, _ = pd.factorize(patterns, sort=False)
-    return group_ids
+    """Assign identical raw predictor patterns the same group ID."""
+    groups, _ = pd.factorize(pd.MultiIndex.from_frame(X), sort=False)
+    return groups
 
 
+def validate_grouped_folds(X, y, folds, features):
+    """Verify exact pattern separation and one validation assignment per row."""
+    groups = get_feature_groups(X[features])
+    coverage = np.zeros(len(X), dtype=int)
+    for train, val in folds:
+        if len(train) + len(val) != len(X) or np.intersect1d(train, val).size:
+            raise ValueError("Invalid training/validation row assignments")
+        if np.intersect1d(groups[train], groups[val]).size:
+            raise ValueError("Predictor-pattern overlap across folds")
+        if set(y.iloc[train]) != {0, 1} or set(y.iloc[val]) != {0, 1}:
+            raise ValueError("Both classes are required in every partition")
+        coverage[val] += 1
+    if not np.all(coverage == 1):
+        raise ValueError("Every row must appear in validation exactly once")
 
-def make_cv_folds(X_dev, y_dev, group_aware=False):
-    """Return 5 (train_positions, validation_positions) pairs within development."""
-    if group_aware:
-        groups = get_feature_groups(X_dev)
-        cv = StratifiedGroupKFold(
-            n_splits=N_FOLDS, shuffle=True, random_state=SEED
-        )
-        return list(cv.split(X_dev, y_dev, groups=groups))
 
-    cv = StratifiedKFold(n_splits=N_FOLDS, shuffle=True, random_state=SEED)
-    return list(cv.split(X_dev, y_dev))
+def make_grouped_folds(X, y, features, n_splits=N_FOLDS, seed=SEED):
+    """Generate CV using all candidates initially, or a model's selected features."""
+    if not features or len(features) != len(set(features)) or not set(features).issubset(ALL_CANDIDATE_FEATURES):
+        raise ValueError("Invalid grouping features")
+    groups = get_feature_groups(X[features])
+    cv = StratifiedGroupKFold(n_splits=n_splits, shuffle=True, random_state=seed)
+    folds = list(cv.split(X, y, groups))
+    validate_grouped_folds(X, y, folds, features)
+    return folds
+
+
+def fold_fingerprint(X, folds):
+    """Hash source row IDs and validation assignments (training is the complement)."""
+    assignments = np.zeros(len(X), dtype=np.int64)
+    for number, (_, val) in enumerate(folds, 1):
+        assignments[val] = number
+    values = np.column_stack((X.index.to_numpy(dtype=np.int64), assignments)).astype("<i8")
+    return sha256(values.tobytes()).hexdigest()
+
+
+def build_manifest(X, y, digest):
+    """Create an approximately stratified 80/20 holdout only for a fresh dataset."""
+    totals = np.bincount(y, minlength=2)
+
+    def deviation(candidate):
+        counts = np.bincount(y.iloc[candidate[1]], minlength=2)
+        errors = abs(N_FOLDS * counts - totals)
+        return errors[0] * totals[1] + errors[1] * totals[0]
+
+    _, test = min(make_grouped_folds(X, y, ALL_CANDIDATE_FEATURES), key=deviation)
+    manifest = pd.DataFrame({
+        "source_row_index": X.index,
+        "subset": "development",
+        "source_sha256": digest,
+    })
+    manifest.loc[test, "subset"] = "test"
+    return manifest
+
+
+def load_partitions(data_path=DATA_PATH, manifest_path=MANIFEST_PATH):
+    """Lock common holdout membership; validate all-candidate pattern separation.
+
+    Existing manifests may contain historical group IDs and fold assignments.
+    Only their source identity and holdout membership are used now.
+    """
+    X, y, digest = read_dataset(data_path)
+    manifest_bytes = Path(manifest_path).read_bytes()
+    manifest = pd.read_csv(BytesIO(manifest_bytes))
+
+    if not manifest["source_sha256"].eq(digest).all():
+        raise ValueError("Source CSV fingerprint changed; do not silently resplit.")
+    if not X.index.is_unique or not np.array_equal(manifest["source_row_index"], X.index):
+        raise ValueError("Manifest must contain every source row once in source order.")
+
+    dev = np.flatnonzero(manifest["subset"].eq("development").to_numpy())
+    test = np.flatnonzero(manifest["subset"].eq("test").to_numpy())
+    if len(dev) + len(test) != len(X):
+        raise ValueError("Invalid holdout membership")
+    if set(y.iloc[dev]) != {0, 1} or set(y.iloc[test]) != {0, 1}:
+        raise ValueError("Both classes are required in development and test")
+
+    groups = get_feature_groups(X[ALL_CANDIDATE_FEATURES])
+    if np.intersect1d(groups[dev], groups[test]).size:
+        raise ValueError("All-candidate predictor patterns cross the common holdout")
+
+    fingerprints = {
+        "dataset_sha256": digest,
+        "manifest_sha256": sha256(manifest_bytes).hexdigest(),
+    }
+    return X.iloc[dev], y.iloc[dev], X.iloc[test], y.iloc[test], fingerprints
+
+
+def load_development(data_path=DATA_PATH, manifest_path=MANIFEST_PATH):
+    """Stage 1: use all 25 candidates for initial feature-selection CV."""
+    X_dev, y_dev, _, _, _ = load_partitions(data_path, manifest_path)
+    folds = make_grouped_folds(X_dev, y_dev, ALL_CANDIDATE_FEATURES)
+    return X_dev, y_dev, folds
 
 
 def main():
-    df = pd.read_csv(DATA_PATH, skipinitialspace=True)
-    X, y = select_classification_features(df)
-    X_dev, X_test, y_dev, y_test = split_data(X, y)
+    if not MANIFEST_PATH.exists():
+        X, y, digest = read_dataset()
+        manifest = build_manifest(X, y, digest)
+        MANIFEST_PATH.parent.mkdir(parents=True, exist_ok=True)
+        with NamedTemporaryFile(dir=MANIFEST_PATH.parent, suffix=".tmp", delete=False) as tmp:
+            temp_path = Path(tmp.name)
+        try:
+            manifest.to_csv(temp_path, index=False)
+            temp_path.replace(MANIFEST_PATH)
+        finally:
+            temp_path.unlink(missing_ok=True)
+        print("Created a common grouped holdout using all candidates.")
+    else:
+        print("Preserving existing holdout membership.")
 
-    normal_folds = make_cv_folds(X_dev, y_dev)
-    group_folds = make_cv_folds(X_dev, y_dev, group_aware=True)
-    groups = get_feature_groups(X_dev)
-
-    print(f"Total bookings: {len(X):,}")
-    print(f"Development: {len(X_dev):,} | Test: {len(X_test):,}")
-    print(f"Cancellation rates — full: {y.mean():.2%}, "
-          f"development: {y_dev.mean():.2%}, test: {y_test.mean():.2%}")
-    print(f"Distinct selected-feature patterns in development: {len(set(groups)):,}")
-
-    # Save row assignments (not predictions or fitted model artifacts).
-    manifest = pd.DataFrame(index=X.index)
-    manifest.index.name = "source_row_index"
-    manifest["subset"] = "test"
-    manifest.loc[X_dev.index, "subset"] = "development"
-    manifest["stratified_cv_fold"] = pd.NA
-    manifest["group_cv_fold"] = pd.NA
-
-    for label, folds, column in [
-        ("Standard stratified", normal_folds, "stratified_cv_fold"),
-        ("Group-aware", group_folds, "group_cv_fold"),
-    ]:
-        print(f"\n{label} 5-fold validation (development data only):")
-        for fold_number, (train_pos, val_pos) in enumerate(folds, start=1):
-            val_index = X_dev.iloc[val_pos].index
-            manifest.loc[val_index, column] = fold_number
-            print(f"  Fold {fold_number}: training={len(train_pos):,}, "
-                  f"validation={len(val_pos):,}, "
-                  f"validation cancellation rate={y_dev.iloc[val_pos].mean():.2%}")
-            if label == "Group-aware":
-                assert set(groups[train_pos]).isdisjoint(set(groups[val_pos]))
-
-    OUTPUT_PATH.mkdir(parents=True, exist_ok=True)
-    output_file = OUTPUT_PATH / "split_manifest.csv"
-    manifest.reset_index().to_csv(output_file, index=False)
-    print(f"\nSplit assignments saved to: {output_file}")
-    print("No preprocessing or model was fitted. Test labels are for split checks only.")
+    X_dev, y_dev, X_test, y_test, _ = load_partitions()
+    folds = make_grouped_folds(X_dev, y_dev, ALL_CANDIDATE_FEATURES)
+    print(f"Development: {len(X_dev):,}; reserved test: {len(X_test):,}")
+    print(f"Development cancellation rate: {y_dev.mean():.4%}")
+    for number, (train, val) in enumerate(folds, 1):
+        print(f"Selection fold {number}: train={len(train):,}, validation={len(val):,}, "
+              f"cancellation rate={y_dev.iloc[val].mean():.4%}")
+    print("PASS: All-candidate groups separated; model-specific folds will be generated after selection.")
 
 
 if __name__ == "__main__":

@@ -1,8 +1,4 @@
-"""Provisional cancellation-prediction inputs for H2 City Hotel.
-
-No data splitting, missing-value imputation, encoding, scaling, or model fitting.
-Run: python -m classification.features
-"""
+"""Prepare all 25 eligible cancellation predictors using row-local operations."""
 
 from pathlib import Path
 import pandas as pd
@@ -11,29 +7,55 @@ ROOT = Path(__file__).resolve().parents[1]
 DATA_PATH = ROOT / "data" / "cleaned" / "H2_cleaned2.csv"
 TARGET = "IsCanceled"
 
-# Initial shortlist; not a claim of learned feature importance.
-FEATURES = [
+ALL_CANDIDATE_FEATURES = [
     "LeadTime",
-    "TotalGuests",              # Engineered from Adults + Children + Babies
-    "TotalNights",              # Engineered from weekend + weekday nights
+    "TotalGuests",
+    "TotalNights",
     "ArrivalDateMonth",
     "MarketSegment",
     "DistributionChannel",
     "CustomerType",
-    "IsRepeatedGuest",          # Check that history is known at prediction time
-    "PreviousCancellations",    # Audit timing and duplicated records
+    "IsRepeatedGuest",
+    "PreviousCancellations",
     "PreviousBookingsNotCanceled",
     "ReservedRoomType",
     "Meal",
+    "TotalOfSpecialRequests",
+    "Agent",
+    "Company",
+    "Country",
+    "DepositType",
+    "ArrivalDateYear",
+    "ArrivalDateWeekNumber",
+    "ArrivalDateDayOfMonth",
+    "Adults",
+    "Children",
+    "Babies",
+    "StaysInWeekendNights",
+    "StaysInWeekNights",
+]
+
+# Feature types used by preprocessing and the application.
+NUMERIC_FEATURES = [
+    "LeadTime", "TotalGuests", "TotalNights",
+    "PreviousCancellations", "PreviousBookingsNotCanceled",
+]
+CATEGORICAL_FEATURES = [
+    "ArrivalDateMonth", "MarketSegment", "DistributionChannel",
+    "CustomerType", "ReservedRoomType", "Meal",
+]
+BINARY_FEATURES = ["IsRepeatedGuest"]
+EXTRA_NUMERIC_FEATURES = ["TotalOfSpecialRequests"]
+EXTRA_CATEGORICAL_FEATURES = ["Agent", "Company", "Country", "DepositType"]
+ADDITIONAL_NUMERIC_CANDIDATES = [
+    "ArrivalDateYear", "ArrivalDateWeekNumber", "ArrivalDateDayOfMonth",
+    "Adults", "Children", "Babies", "StaysInWeekendNights", "StaysInWeekNights",
 ]
 
 
-def select_classification_features(df: pd.DataFrame):
-    """Return X and y without altering the source DataFrame."""
-    needed = (set(FEATURES) - {"TotalGuests", "TotalNights"}) | {
-        TARGET, "Adults", "Children", "Babies",
-        "StaysInWeekendNights", "StaysInWeekNights",
-    }
+def select_classification_features(df):
+    """Return all candidates and the binary target; do not fit transformations."""
+    needed = (set(ALL_CANDIDATE_FEATURES) - {"TotalGuests", "TotalNights"}) | {TARGET}
     missing = sorted(needed - set(df.columns))
     if missing:
         raise ValueError(f"Missing source columns: {missing}")
@@ -42,24 +64,9 @@ def select_classification_features(df: pd.DataFrame):
     work["TotalGuests"] = work["Adults"] + work["Children"] + work["Babies"]
     work["TotalNights"] = work["StaysInWeekendNights"] + work["StaysInWeekNights"]
 
-    # Some categories in H2_cleaned2.csv contain trailing spaces (e.g., 'A   ', 'BB   ').
-    # Strip them so training and future inputs use the same category names.
-    for column in [
-        "ArrivalDateMonth", "MarketSegment", "DistributionChannel",
-        "CustomerType", "ReservedRoomType", "Meal",
-    ]:
+    for column in CATEGORICAL_FEATURES + EXTRA_CATEGORICAL_FEATURES:
         work[column] = work[column].astype("string").str.strip().fillna("Unknown").astype(object)
+    for column in ADDITIONAL_NUMERIC_CANDIDATES:
+        work[column] = pd.to_numeric(work[column], errors="raise")
 
-    return work[FEATURES].copy(), work[TARGET].copy()
-
-
-if __name__ == "__main__":
-    df = pd.read_csv(DATA_PATH, skipinitialspace=True)
-    X, y = select_classification_features(df)
-    print(f"Dataset: {df.shape[0]:,} bookings, {df.shape[1]} original columns")
-    print(f"Selected inputs X: {X.shape[0]:,} rows x {X.shape[1]} features")
-    print(f"Target y: {y.name}, values = {sorted(y.dropna().unique().tolist())}")
-    print("\nSelected features:")
-    for feature in X.columns:
-        print(" -", feature)
-    print("\nNo split or model fitting performed.")
+    return work[ALL_CANDIDATE_FEATURES].copy(), work[TARGET].copy()

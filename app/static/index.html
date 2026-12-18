@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Grand City Hotel (H2) — 3D ML Reception</title>
+  <link rel="stylesheet" href="/static/style.css" />
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://unpkg.com/three@0.170.0/build/three.module.js"
+      }
+    }
+  </script>
+</head>
+<body>
+  <canvas id="hotel-canvas"></canvas>
+
+  <!-- Exterior Welcome Overlay -->
+  <div id="exterior-hud" class="hud-overlay">
+    <div class="welcome-card">
+      <h1>Grand City Hotel</h1>
+      <p>Regression • Classification • Clustering</p>
+      <button id="enter-hotel-btn" class="primary-btn">Enter Hotel Lobby</button>
+      <span class="hint">or click the doors</span>
+    </div>
+  </div>
+
+  <!-- Desk POV HUD -->
+  <div id="desk-hud" class="desk-hud hidden">
+    <div class="desk-topbar">
+      <div class="desk-badge">Receptionist Desk • Select a Dossier</div>
+      <div class="desk-actions">
+        <button id="open-dataset-btn" class="ghost-btn">H2 Registry (Dataset &amp; EDA)</button>
+        <button id="exit-hotel-btn" class="ghost-btn">Step Outside</button>
+      </div>
+    </div>
+    <div id="hover-tooltip" class="hover-tooltip hidden"></div>
+  </div>
+
+  <!-- Dossier / Ledger Multi-Page Reader Overlay -->
+  <div id="dossier-modal" class="dossier-modal hidden">
+    <div class="dossier-book">
+      <div class="dossier-header">
+        <div>
+          <span id="dossier-badge" class="dossier-badge">TASK</span>
+          <h2 id="dossier-title">Dossier Title</h2>
+          <p id="dossier-subtitle" class="dossier-subtitle"></p>
+        </div>
+        <button id="close-dossier-btn" class="close-btn" title="Put file back on desk">&times;</button>
+      </div>
+
+      <!-- Page Navigation Tabs -->
+      <div id="dossier-tabs" class="dossier-tabs">
+        <button class="tab-btn active" data-page="predict">1. Predict / Test</button>
+        <button class="tab-btn" data-page="results">2. Result Page</button>
+        <button class="tab-btn" data-page="comparison">3. Models &amp; Tuning</button>
+        <button class="tab-btn" data-page="evaluation">4. Selected &amp; Visuals</button>
+        <button class="tab-btn" data-page="artifacts">5. Artifacts</button>
+      </div>
+
+      <!-- Page Body -->
+      <div id="dossier-body" class="dossier-body"></div>
+    </div>
+  </div>
+
+  <script type="module" src="/static/js/scene.js"></script>
+  <script type="module" src="/static/js/ui.js"></script>
+</body>
+</html>
