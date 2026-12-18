@@ -31,8 +31,8 @@ from regression.workflow import (
 
 FEATURES = list(DATASET_FEATURE_COLUMNS)
 CATEGORICAL = [
-    "Meal", "Country", "MarketSegment", "ReservedRoomType",
-    "Agent", "Company", "CustomerType", "ArrivalSeason",
+    "Meal", "MarketSegment", "ReservedRoomType",
+    "Agent", "Company", "CustomerType", "ArrivalSeason", "ArrivalDayOfWeek",
 ]
 NUMERIC = [column for column in FEATURES if column not in CATEGORICAL]
 PREDICTIONS_FILE = OUTPUT_DIR / "predictions.csv"
@@ -46,7 +46,6 @@ QUESTIONS = [
     ("Children", "Children", "0"),
     ("Babies", "Babies", "0"),
     ("Meal", "Meal", "BB"),
-    ("Country", "Country code", "PRT"),
     ("MarketSegment", "Market segment", "Online TA"),
     ("IsRepeatedGuest", "Repeated guest (1 = yes, 0 = no)", "0"),
     ("PreviousCancellations", "Previous cancellations", "0"),
@@ -55,8 +54,6 @@ QUESTIONS = [
     ("Agent", "Agent ID (or Unknown)", "9"),
     ("Company", "Company ID (or Unknown)", "Unknown"),
     ("CustomerType", "Customer type", "Transient"),
-    ("RequiredCarParkingSpaces", "Car parking spaces", "0"),
-    ("TotalOfSpecialRequests", "Special requests", "0"),
 ]
 
 
@@ -108,10 +105,11 @@ def known_categories():
 
 
 def prepare_features(raw):
-    """Turn a table of bookings into the 22 model inputs.
+    """Turn a table of bookings into the 20 model inputs.
 
     Accepts the project CSV format or the original H2.csv format. DaysSinceDay0,
-    DayofBooking, ArrivalMonth and ArrivalSeason are calculated when possible.
+    DayofBooking, ArrivalMonth, ArrivalSeason and ArrivalDayOfWeek are calculated when possible.
+    Extra columns (for example Country) are ignored.
     """
     df = raw.copy()
     df.columns = [str(column).strip() for column in df.columns]
@@ -125,7 +123,7 @@ def prepare_features(raw):
         sys.exit("DaysSinceDay0 has empty or non-numeric values.")
 
     # Always recalculate these, so they match the arrival day and lead time.
-    df = df.drop(columns=["DayofBooking", "ArrivalMonth", "ArrivalSeason"], errors="ignore")
+    df = df.drop(columns=["DayofBooking", "ArrivalMonth", "ArrivalSeason", "ArrivalDayOfWeek"], errors="ignore")
     df = add_arrival_features(add_day_of_booking(df))
 
     missing = [column for column in FEATURES if column not in df.columns]
