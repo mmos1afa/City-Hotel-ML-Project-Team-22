@@ -153,3 +153,17 @@ The layout follows the plan's precleaned, artifact, output, and test directories
 Empty directories use `.gitkeep` so they survive cloning. Generated cleaned data,
 fitted artifacts, and outputs are ignored. Fitted artifacts must also be excluded
 from the submitted ZIP.
+
+## GMM booking profiles and weekly Ward
+
+See the [GMM and Ward README](clustering/GMM_WARD_README.md) for setup, CSV formats,
+model results, and graph commands. The [workflow guide](clustering/WORKFLOW_GUIDE.md)
+explains the code and walks through the live demos. The K-Means and DBSCAN
+workflow has its own [guide](clustering/Mostafa/README.md).
+
+From the repository root, run the GMM and Ward evaluation and generate the
+local report with:
+
+```powershell
+python main.py report
+```

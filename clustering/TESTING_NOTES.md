@@ -1,4 +1,119 @@
-# Clustering Testing Notes
+# Clustering testing notes
+
+## Reproduce the final results
+
+```powershell
+python -m pytest tests -q
+python main.py report
+```
+
+The first command checks the code. The second reruns the models on
+`data/cleaned/H2_cleaned3.csv` and writes
+[project_results.zip](../outputs/clustering/project_comparison/project_results.zip).
+The ZIP contains the evaluation tables, three test-result charts, the
+selected model figures, and the [function-by-function walkthrough](WORKFLOW_GUIDE.md).
+The CSV tables remain in `outputs/clustering/project_comparison/`.
+[RESULTS.md](../outputs/clustering/project_comparison/RESULTS.md) brings the
+baseline scores, GMM profiles, Ward subgroup distributions, misses and
+tree comparisons into one readable file.
+
+## Data split and checks
+
+| Workflow | Training and evaluation |
+| --- | --- |
+| Shared booking baselines | Fit the same 5,000 pre-2017 bookings with seed 42. Score the same 5,000-booking sample from the 20,064 2017 arrivals. |
+| Tuned GMM | Fit once on 33,209 pre-2017 bookings. Evaluate separately on 8,762 January–April and 11,302 May–August arrivals using the original scoring features. A separate result uses the baseline distance space and sample. |
+| Weekly Ward | Train each replay from pre-2017 weeks with completed outcomes available at its 30-day cutoff. Evaluate on the same 34 January–August 2017 arrival weeks with both season weights. The 14-day count updates the estimate while the matched group stays fixed. |
+
+The automated tests cover feature construction, membership probabilities,
+training-only fitting, PCA, clustering scores, snapshot reconstruction, invalid
+inputs, and the separation of the 30-day forecast from the 14-day count. The
+earlier experiment scripts also have regression tests.
+
+For a live demonstration, run the single GMM example from the README,
+enter a Ward row through day 14, and replay a reservation CSV. Use a
+weekly counts CSV with a blank 14-day entry to check the 30-day-only case.
+The GMM tree should display its group and rule path independently of the GMM
+membership scores. The Ward CSV should return one row per arrival Monday.
+The batch and live 30-day forecasts should agree for the same weekly input.
+The tuned evaluation also compares each model's assigned group with its
+explanation tree on the held-out rows. Forecast errors still use Ward's
+group and its pickup estimates.
+On the 2017 test, the GMM tree agreed on 19,818 of 20,064 bookings (98.77%),
+and the Ward tree agreed on 32 of 34 weeks (94.12%). The Ward group-level
+agreement and forecast errors are separate measurements.
+
+## Booking baselines
+
+These silhouettes use the **same shared feature space** for all four rows.
+Negative silhouette is the share of sampled bookings closer on average to a
+different group than to their assigned group in that space.
+
+| Baseline | Fit preprocessing | Train silhouette | Test silhouette | Negative test silhouette |
+| --- | --- | ---: | ---: | ---: |
+| Ward | Shared inputs | 0.1568 | 0.1771 | 6.64% |
+| Ward | Shared inputs + PCA | 0.1447 | 0.1524 | 9.94% |
+| Spherical GMM | Shared inputs | 0.1238 | 0.0979 | 24.14% |
+| Spherical GMM | Shared inputs + PCA | 0.1228 | 0.1153 | 20.12% |
+
+PCA retains at least 90% of the training variance for these baseline
+variants. Figures use a separate 2D PCA display. The full score table
+keeps the common-space and model-space scores in separate columns.
+
+## Tuned GMM
+
+| Evaluation period | Scoring features | Silhouette | Davies–Bouldin |
+| --- | --- | ---: | ---: |
+| January–April 2017 | Original mixed GMM features | 0.3276 | 1.0722 |
+| May–August 2017 | Original mixed GMM features | 0.2843 | 1.1516 |
+| January–August 2017 | Shared baseline space, same 5,000-booking sample | 0.1415 | 1.8640 |
+
+The two original-space scores show that the five-group model separates
+less clearly in the later period. The third row gives the direct score
+comparison with the booking baselines. The separate full-data GMM plot in
+the ZIP describes the fit on all 53,273 cleaned reservations.
+`booking_test_results.png` shows the shared-space comparison, test group
+percentages, and observed cancellations within each test group.
+
+## Weekly Ward
+
+Errors are mean absolute misses in completed bookings per week.
+
+| Model | Season weight | 30-day development MAE (22 weeks) | 30-day test MAE (34 weeks) | 14-day test MAE (34 weeks) |
+| --- | ---: | ---: | ---: | ---: |
+| Original weekly Ward | 1.00 | 36.14 | 30.87 | 15.72 |
+| Tuned weekly Ward | 0.95 | 35.27 | 30.87 | 15.85 |
+
+On the same 11 late-2016 validation weeks, both models missed by 31.09
+bookings on average at 30 days. The tuned 14-day update missed by 26.82
+versus 27.09 for the original. We selected the tuned settings using the
+earlier development results. The 2017 retest shows a tie at 30 days, with
+a small advantage for the original at 14 days.
+
+| Tuned Ward test horizon | Within 20 bookings | Missed by over 40 | Forecast high / low / exact |
+| --- | ---: | ---: | ---: |
+| 30 days | 12 of 34 (35.3%) | 12 of 34 (35.3%) | 21 / 13 / 0 |
+| 14 days | 25 of 34 (73.5%) | 3 of 34 (8.8%) | 22 / 11 / 1 |
+
+Both models assigned **zero** 2017 weeks to the **very quiet** group,
+**nine** to **builds up from a low count**, and **25** to **busy early**.
+The quiet branch describes four historical weeks from July 2015. Its
+forecast error is unmeasured on the 2017 test because it had no assignments.
+Keep that distinction when showing the dendrogram.
+`ward_test_results.png` shows the average misses and assignment percentages.
+`tuned_ward_test_forecasts.png` compares each week's actual outcome with both
+tuned forecasts.
+
+The later preprocessing search checked 180 combinations. The best challenger
+preserved the historical groups and reduced the 2017 14-day miss to 14.81,
+while its late-2016 miss rose to 32.64. The live workflow keeps the selected
+season weight and original curve preprocessing. Earlier experiments are
+documented in the [clustering guide](README.md) and [GMM log](GMM_EXPERIMENTS.md).
+
+## Earlier K-Means experiments
+
+<details>
+<summary>Open the original K-Means score tables and profiling notes</summary>
 
 This file records K-Means experiments. Compare runs only when they use the same
 dataset, selected features, preprocessing, and random seed.
@@ -60,7 +175,7 @@ This is the current input file used by `main.py`.
 | 13 | 0.1841 | 1.3020 | 159,002.67 | 0.004% (2 bookings) | 21.54% |
 | 14 | 0.1867 | 1.3490 | 149,015.23 | 0.004% (2 bookings) | 16.92% |
 
-### Current decision
+### Recorded decision
 
 - Keep K=3 as the baseline for the report.
 - Treat K=8 as the current tuned candidate: its silhouette is close to the
@@ -90,24 +205,4 @@ balanced candidate.
 - Cluster names remain provisional until the full category-distribution tables
   are reviewed by the team.
 
-## Future test template
-
-Add a section for every new experiment:
-
-```text
-### Test: [short name]
-
-- Date:
-- Dataset file:
-- What changed:
-- What stayed the same:
-- K value(s):
-- Silhouette:
-- Davies-Bouldin:
-- Inertia:
-- Smallest/largest cluster share:
-- Decision and reason:
-```
-
-Do not compare scores across `H2_cleaned2.csv` and `H2_cleaned3.csv` as though
-they came from the same data, because their row sets differ.
+</details>
