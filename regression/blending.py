@@ -1,6 +1,6 @@
 """Step 3: weighted blend of the tree models using Optuna's best settings.
 
-Default weights: Random Forest 2, Gradient Boosting 1, XGBoost 1.
+Default weights: Random Forest 1, Gradient Boosting 1, XGBoost 2.
 """
 
 import argparse
@@ -27,7 +27,8 @@ from regression.workflow import (
 )
 
 BLEND_MODELS = ("Random Forest", "Gradient Boosting", "XGBoost")
-DEFAULT_WEIGHTS = (2, 1, 1)
+# Weights in the order of BLEND_MODELS: Random Forest 1, Gradient Boosting 1, XGBoost 2.
+DEFAULT_WEIGHTS = (1, 1, 2)
 
 
 class FittedPredictionBlend:
@@ -113,7 +114,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument(
         "--weights", nargs=3, type=float, metavar=("RF", "GB", "XGB"), default=DEFAULT_WEIGHTS,
-        help="Blend weights (default: 2 1 1).",
+        help="Blend weights (default: 1 1 2).",
     )
     parser.add_argument("--split-strategy", choices=SPLIT_STRATEGIES, default="random")
     parser.add_argument("--dataset", type=Path)
