@@ -485,6 +485,28 @@ def get_task_summary(task: str) -> dict[str, Any]:
 
     if task == "clustering":
         out = OUTPUTS_DIR / "clustering"
+        gmm_ward: dict[str, Any] = {}
+        gmm_ward_path = out / "gmm_ward_app_results.json"
+        if gmm_ward_path.exists():
+            try:
+                gmm_ward = json.loads(gmm_ward_path.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError):
+                gmm_ward = {}
+        baseline_rows = _read_csv_records(out / "temporal_all_models_scores.csv")
+        tuning_rows = _read_csv_records(out / "manual_vs_optuna_best_runs.csv")
+        # GMM/Ward handoff rows use the same columns; append so all four
+        # clustering workflows appear in the comparison tables.
+        baseline_rows = baseline_rows + list(gmm_ward.get("temporal_validation", []))
+        tuning_rows = tuning_rows + list(gmm_ward.get("manual_vs_optuna", []))
+        dim_rows = _read_csv_records(
+            out / "temporal_all_models_scores.csv",
+            ["model", "stage", "train_sil", "test_sil", "train_db", "test_db",
+             "train_clusters", "test_clusters", "test_noise_pct"])
+        dim_keys = ["model", "stage", "train_sil", "test_sil", "train_db", "test_db",
+                    "train_clusters", "test_clusters", "test_noise_pct"]
+        dim_rows = dim_rows + [
+            {k: row.get(k) for k in dim_keys}
+            for row in gmm_ward.get("temporal_validation", [])]
         return {
             **artifact_info,
             "title": "Task C — Unsupervised Clustering",
@@ -496,17 +518,21 @@ def get_task_summary(task: str) -> dict[str, Any]:
                              "screen; Ward weekly pace groups",
                 "status": "Artifacts loaded" if artifact_info["artifact_loaded"] else "Artifacts unavailable",
             },
-            "baseline_comparison": _read_csv_records(out / "temporal_all_models_scores.csv"),
-            "tuning_comparison": _read_csv_records(out / "manual_vs_optuna_best_runs.csv"),
+            "baseline_comparison": baseline_rows,
+            "tuning_comparison": tuning_rows,
             "cluster_profiles": _read_csv_records(out / "cluster_profiles_mean_median.csv"),
             "dbscan_anomaly": _read_csv_records(out / "dbscan_anomaly_normal_vs_outlier.csv"),
             "dbscan_reasons": _read_csv_records(out / "dbscan_anomaly_reason_breakdown.csv"),
-            "dim_reduction_comparison": _read_csv_records(
-                out / "temporal_all_models_scores.csv",
-                ["model", "stage", "train_sil", "test_sil", "train_db", "test_db",
-                 "train_clusters", "test_clusters", "test_noise_pct"]),
+"dim_reduction_comparison": dim_rows,
             "pca_lda_note": ("K-Means uses clip + Yeo-Johnson + PCA=3 before clustering (see PCA figures). "
                              "LDA needs class labels, so it is not applicable to unsupervised clustering."),
+                        "gmm_group_profiles": gmm_ward.get("gmm_group_profiles", []),
+            "gmm_original_vs_tuned": gmm_ward.get("gmm_original_vs_tuned", []),
+            "ward_forecast_scores": gmm_ward.get("ward_forecast_scores", []),
+            "ward_cluster_metrics": gmm_ward.get("ward_cluster_metrics", []),
+            "ward_groups": gmm_ward.get("ward_groups_and_subgroups", []),
+            "gmm_ward_pca_scores": gmm_ward.get("booking_baseline_scores", []),
+            "gmm_ward_pca_variance": gmm_ward.get("baseline_pca_explained_variance", []),
             "figures": _list_figures("clustering"),
         }
 

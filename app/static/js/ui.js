@@ -457,7 +457,13 @@ function renderComparisonPage() {
       + card("Manual vs Optuna best runs", s.tuning_comparison)
       + card("K-Means cluster profiles (mean/median)", s.cluster_profiles)
       + card("DBSCAN anomaly — normal vs outlier", s.dbscan_anomaly)
-      + card("DBSCAN anomaly reason breakdown", s.dbscan_reasons);
+      + card("DBSCAN anomaly reason breakdown", s.dbscan_reasons)
+      + card("GMM booking profiles (held-out)", s.gmm_group_profiles)
+      + card("GMM — original vs tuned", s.gmm_original_vs_tuned)
+      + card("Ward weekly forecast scores", s.ward_forecast_scores,
+          "Weekly Ward is scored per arrival week, separately from booking-level clustering.")
+      + card("Ward cluster metrics", s.ward_cluster_metrics)
+      + card("Ward groups and subgroups", s.ward_groups);
   }
   if (!bodyEl.innerHTML) {
     bodyEl.innerHTML = "<div class='paper-card'><p>No comparison results available yet. Place the task outputs locally and reload.</p></div>";
@@ -496,6 +502,8 @@ function renderPcaLdaPage() {
     ${card("Representation comparison", s.dim_reduction_comparison)}
     ${card("Per-fold results", s.dim_reduction_folds)}
     ${card("PCA explained variance", s.pca_explained_variance)}
+    ${card("GMM/Ward booking baselines — with vs without PCA", s.gmm_ward_pca_scores)}
+    ${card("GMM/Ward baseline PCA explained variance", s.gmm_ward_pca_variance)}
     <div class="figures-grid">${figs.map(figureHtml).join("")}</div>`;
 }
 
