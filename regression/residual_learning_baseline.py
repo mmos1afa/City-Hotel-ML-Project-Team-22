@@ -14,7 +14,7 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 from regression.metrics import score_folds, summarize_scores
-from regression.models import build_regression_model, build_regression_pipeline
+from regression.models import BASELINE_PARAMETERS, build_regression_model, build_regression_pipeline
 from regression.splitting import (
     build_booking_group_ids,
     compute_day_of_booking,
@@ -96,7 +96,7 @@ def calculate_residuals(features, adr, out_of_fold_predictions):
 
 def fit_random_forest(features, targets, parameters=None):
     if parameters is None:
-        parameters = {"n_estimators": 100}
+        parameters = BASELINE_PARAMETERS["Random Forest"]
     model = build_regression_model("Random Forest", parameters)
     return build_regression_pipeline(features, model).fit(features, targets)
 

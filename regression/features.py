@@ -3,7 +3,7 @@ import pandas as pd
 def create_regression_features(df):
 
     df = df.copy()
-
+  #removed it because it doesnt make sense 
     # Total number of nights
     df["TotalNights"] = (
         df["StaysInWeekendNights"]

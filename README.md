@@ -76,7 +76,7 @@ stopping. Step 2 is the longest step.
 `--max-trials 2` caps tree trials for a quick check and overwrites the saved
 settings. Use the default trial counts for the final benchmark.
 Standalone Random Forest tuning tests depths 4, 6, 8 and 10. Its first trial uses
-the baseline settings at depth 10, while the standalone baseline stays unrestricted.
+the baseline settings at depth 10, while the standalone baseline uses depth 6.
 
 The benchmark estimates ADR from the published pre-arrival booking snapshot.
 The source can contain updates made after initial booking. The random split also

@@ -32,7 +32,7 @@ DEFAULT_RESIDUAL_RF_TRIALS = 10
 def suggest_random_forest_hyperparameters(trial):
     return {
         "n_estimators": trial.suggest_categorical("n_estimators", [50, 100, 150]),
-        "max_depth": trial.suggest_categorical("max_depth", [6, 12, 20, None]),
+        "max_depth": trial.suggest_categorical("max_depth", [6, 12]),
         "min_samples_split": trial.suggest_int("min_samples_split", 2, 10),
         "min_samples_leaf": trial.suggest_int("min_samples_leaf", 1, 5),
         "max_features": trial.suggest_categorical("max_features", ["sqrt", 0.5, 1.0]),
