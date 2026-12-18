@@ -124,6 +124,7 @@ RESIDUAL_HYBRID_TUNED_FOREST = {
 }
 
 
+# Build the baseline learners and shared preprocessing
 def get_regression_models():
     """Baseline versions of the models that Optuna tunes."""
     return {
@@ -143,10 +144,20 @@ def get_baseline_regression_models():
 
 
 def build_regression_pipeline(X_train, model=None):
-    """Build an unfitted pipeline for a table of booking features.
+    """Prepare numeric and categorical booking details before predicting ADR.
 
-    X_train supplies the column types. Each fold learns its own medians,
-    scales and category labels when the pipeline is fitted on training rows.
+    Parameters
+    ----------
+    X_train
+        Training features used to identify column types. Each fold learns missing-value
+        replacements, scaling and category labels during fit.
+    model
+        Untrained regressor. Defaults to Linear Regression.
+
+    Returns
+    -------
+    An unfitted pipeline. After fitting, predict expects booking columns in the training
+    schema and applies the same preparation rules.
     """
     if model is None:
         model = LinearRegression()

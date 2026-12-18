@@ -1,3 +1,5 @@
+"""Inspect trusted saved pipelines and blend weights without fitting new models."""
+
 import argparse
 import sys
 from pathlib import Path

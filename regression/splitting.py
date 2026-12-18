@@ -43,6 +43,7 @@ ABLATED_UNCERTAIN_COLUMNS = [
 ]
 
 
+# Identify bookings that should travel together
 def _proxy_group_columns(df: pd.DataFrame) -> list[str]:
     return [c for c in PROXY_GROUP_COLUMNS if c != "DistributionChannel" or c in df.columns]
 
@@ -101,6 +102,7 @@ def summarize_booking_groups(df: pd.DataFrame, group_ids: pd.Series) -> dict[str
     return summary
 
 
+# Build validation windows in booking-date order
 def compute_day_of_booking(df: pd.DataFrame) -> pd.Series:
     """Compute booking entry day relative to 2015-07-01: ``DaysSinceDay0 - LeadTime``."""
     return (df["DaysSinceDay0"] - df["LeadTime"]).astype(int)
@@ -114,10 +116,21 @@ def make_chronological_cv_folds(
     day_of_booking: pd.Series,
     n_splits: int = 5,
 ) -> tuple[list[tuple[np.ndarray, np.ndarray]], list[dict[str, Any]]]:
-    """Create expanding-window chronological CV folds with strict day boundaries.
+    """Grow the training history and validate on the next block of booking days.
 
-    Every fold guarantees ``max(train_days) < min(val_days)`` so no booking day
-    (and no future data) ever leaks into an earlier training fold.
+    Parameters
+    ----------
+    day_of_booking
+        Booking day numbers sorted from earliest to latest. Keep bookings on the same day
+        together.
+    n_splits
+        Number of validation blocks. At least one additional distinct day is needed for the
+        initial training history.
+
+    Returns
+    -------
+    Pairs of training and validation positions, plus dates and row counts per fold. The
+    latest training day always precedes the earliest validation day.
     """
     days = day_of_booking.to_numpy()
     if not np.all(days[:-1] <= days[1:]):
@@ -170,6 +183,7 @@ def make_chronological_cv_folds(
     return folds, fold_info
 
 
+# Apply the selected strategy to the full dataset
 def make_split_bundle(
     df: pd.DataFrame,
     strategy: str,
@@ -180,11 +194,31 @@ def make_split_bundle(
     *,
     training_only: bool = False,
 ) -> SplitBundle | tuple[pd.DataFrame, pd.Series, list[tuple[np.ndarray, np.ndarray]]]:
-    """Reserve a test set, then make validation folds within the training rows.
+    """Reserve test bookings before creating validation folds inside training.
 
-    Random splits individual bookings. Group keeps related bookings together.
-    Chronological uses earlier bookings to predict later ones. With training_only
-    enabled, return just X_train, y_train and the fold positions.
+    Parameters
+    ----------
+    df
+        Booking table containing the target ADR.
+    strategy
+        Random splits rows, group keeps related bookings together and chronological
+        reserves the latest booking days.
+    test_size
+        Desired test fraction. Group applies it to groups. Whole-day boundaries may shift
+        the chronological fraction.
+    n_splits
+        Number of validation rounds within the training partition.
+    random_state
+        Seed for reproducible random and grouped splits.
+    drop_columns
+        Optional columns to exclude from the model inputs. ADR is always separated.
+    training_only
+        If true, return the training portion and fold instructions only.
+
+    Returns
+    -------
+    A SplitBundle or the training-only tuple (X_train, y_train, cv_folds). Fold indices are
+    positions within X_train, even after sorting by date.
     """
     drop_columns = list(drop_columns or [])
     feature_columns = [c for c in df.columns if c != "ADR" and c not in drop_columns]

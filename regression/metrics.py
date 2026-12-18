@@ -31,7 +31,22 @@ def make_test_results_table(actual, predictions):
 
 
 def calculate_metrics_for_each_fold(y, folds, predictions):
-    """One array of scores per metric, with one entry per validation fold."""
+    """Match validation guesses to the correct booking prices.
+
+    Parameters
+    ----------
+    y
+        Actual rates for the full training partition.
+    folds
+        The same row-position pairs used during cross-validation.
+    predictions
+        One prediction array per fold in validation row order.
+
+    Returns
+    -------
+    A dictionary of metric names and one score per fold. summarize_scores turns each array
+    into a mean and standard deviation.
+    """
     y = np.asarray(y)
     scores = []
     for (_, validation_indices), fold_predictions in zip(folds, predictions, strict=True):
@@ -66,11 +81,26 @@ _fit_fold = _train_and_predict_single_fold
 
 
 def cross_validate_folds(estimator, X, y, folds, jobs=None):
-    """Fit a fresh copy on each training fold and predict its validation fold.
+    """Fit a fresh copy for every round so preparation uses only the learning rows.
 
-    Preprocessing is inside the estimator, so it only sees the training fold.
-    When the model already uses multiple workers, process folds one at a
-    time to avoid competing for the same CPU cores. Returns (predictions per fold, fit time per fold).
+    Parameters
+    ----------
+    estimator
+        Model or pipeline to clone. Its fitted state is discarded for each round.
+    X
+        Training feature table.
+    y
+        Recorded rates in the same row order as X.
+    folds
+        Pairs of training and validation row positions.
+    jobs
+        Optional number of parallel folds. By default, models using multiple workers run
+        one fold at a time.
+
+    Returns
+    -------
+    Validation predictions grouped by fold and an array of fit times in seconds. Pass the
+    predictions to calculate_metrics_for_each_fold in the same order.
     """
     if jobs is None:
         multithreaded = any(

@@ -64,7 +64,24 @@ def evaluate_fixed_models_on_bundle(
     bundle: SplitBundle,
     save_blend_artifact: bool = False,
 ) -> list[dict]:
-    """Evaluate all 4 fixed baseline models + fixed 3-model blend on a SplitBundle."""
+    """Compare four baseline models and their fixed tree blend under one split.
+
+    Parameters
+    ----------
+    exp_id
+        Short label for the experiment.
+    description
+        Readable name for the split being checked.
+    bundle
+        SplitBundle containing training rows, folds and held-out bookings.
+    save_blend_artifact
+        If true, also fit and save a voting regressor for this experiment.
+
+    Returns
+    -------
+    One result record per model and one for the blend. This diagnostic includes holdout
+    scores, so keep it separate from hyperparameter selection.
+    """
     rows: list[dict] = []
     models = get_regression_models()
     weights = normalize_weights(DEFAULT_WEIGHTS)

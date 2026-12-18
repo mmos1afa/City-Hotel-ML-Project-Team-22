@@ -40,7 +40,22 @@ def suggest_random_forest_hyperparameters(trial):
 
 
 def tune_residual_random_forest(prepared_folds, validation_targets, n_trials):
-    """Keep XGBoost fixed and compare forests using the combined price predictions."""
+    """Compare forests by the final hybrid price error while keeping XGBoost fixed.
+
+    Parameters
+    ----------
+    prepared_folds
+        Cached XGBoost guesses and correction data for each outer fold.
+    validation_targets
+        One array of actual prices per outer validation fold.
+    n_trials
+        Number of candidate forest settings to try.
+
+    Returns
+    -------
+    An Optuna study ranked by mean validation MAE after adding the predicted corrections.
+    These are model-selection scores.
+    """
     def objective(trial):
         parameters = suggest_random_forest_hyperparameters(trial)
         predictions = predict_hybrid_folds(prepared_folds, parameters)

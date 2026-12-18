@@ -2,8 +2,10 @@
 
 ## ADR regression
 
+See the [regression pipeline diagram and worked example](regression/RegressionREADME.md).
+
 All regression runs default to `data/cleaned/H2_regression_without_duplicates.csv`.
-The CSV contains 22 model inputs, including integer `ArrivalMonth` (1–12) and
+The CSV contains 22 model inputs, including integer `ArrivalMonth` (1 to 12) and
 categorical `ArrivalSeason`. Both are derived from `DaysSinceDay0` when
 `regression.preprocessing` builds the CSV. The target is `ADR`.
 `DepositType` is excluded because the source derives it from payments and the
@@ -30,7 +32,7 @@ Then run these training and validation commands in order.
 ```powershell
 python -m regression.train_baseline   # 1. 5-fold CV of every model, baseline settings
 python -m regression.tuning           # 2. Optuna: Linear Regression 2 trials, tree models 10 each
-python -m regression.blending         # 3. blend Random Forest 2, Gradient Boosting 1, XGBoost 1
+python -m regression.blending         # 3. blend Random Forest 1, Gradient Boosting 1, XGBoost 2
 python -m regression.residual_learning_baseline   # 4. residual hybrid CV (training data only)
 python -m regression.residual_tuning # 5. tune the residual Random Forest for 10 trials
 ```
@@ -40,7 +42,7 @@ python -m regression.residual_tuning # 5. tune the residual Random Forest for 10
 Choose the final model using validation MAE before running the three holdout
 commands. Each script saves `Model, MAE, RMSE, R2` to a CSV. The baseline and tuned
 scripts load fitted models. The residual script fits both hybrids on the training
-partition using the saved settings before scoring.
+partition using the settings recorded in `regression/models.py` before scoring.
 
 ```powershell
 python -m regression.test_baseline

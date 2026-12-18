@@ -1,3 +1,4 @@
+"""Inspect ADR, booking lead times and guest counts with summaries and plots."""
 
 import sys
 from pathlib import Path
@@ -13,6 +14,7 @@ if str(PROJECT_ROOT) not in sys.path:
 from regression.workflow import ARTIFACT_DIR, load_regression_data
 
 
+# Charts for price patterns and unusual bookings
 def plot_adr_distribution(df, dataset_name, output_path):
     adr = df["ADR"].dropna()
     if adr.empty:
@@ -123,6 +125,7 @@ def plot_adr_correlation(df, output_path):
     plt.close(figure)
 
 
+# Printed summaries
 def profile_long_lead_bookings(df, min_lead_time=500):
     """Print a summary of the bookings made more than min_lead_time days ahead."""
     long_lead = df[df["LeadTime"] > min_lead_time]

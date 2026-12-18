@@ -54,6 +54,7 @@ BASELINE_TRIALS = {
 }
 
 
+# Candidate settings for each model family
 def suggest_regression_parameters(trial, model_name):
     """Choose one candidate configuration within the search ranges for this model."""
     if model_name == "Linear Regression":
@@ -109,8 +110,29 @@ def suggest_regression_parameters(trial, model_name):
     raise ValueError(f"Unknown regression model: {model_name}")
 
 
+# Evaluate candidates and record their scores
 def tune_model(model_name, X, y, folds, n_trials):
-    """Compare candidate settings on the same folds and minimize validation MAE."""
+    """Choose settings by minimizing mean validation MAE across the same folds.
+
+    Parameters
+    ----------
+    model_name
+        One of the four names in TRIALS_PER_MODEL.
+    X
+        Training booking features.
+    y
+        Recorded training rates.
+    folds
+        Training and validation row positions shared across trials.
+    n_trials
+        Search budget for tree models. Linear Regression always evaluates both intercept
+        settings.
+
+    Returns
+    -------
+    An Optuna study containing the trial history and best parameters. The caller refits the
+    winner on all training rows.
+    """
 
     def objective(trial):
         parameters = suggest_regression_parameters(trial, model_name)

@@ -72,7 +72,29 @@ def calculate_fold_metrics(y_true, y_pred, folds):
 
 
 def train_blend(X, y, folds, parameters, model_dir, weights=DEFAULT_WEIGHTS):
-    """Cross-validate the blend and save the fitted tuned members for inference."""
+    """Validate a weighted average of three complete price estimates.
+
+    Parameters
+    ----------
+    X
+        Training feature table matching the saved pipelines.
+    y
+        Actual training rates.
+    folds
+        Row positions shared across all three cross-validation runs.
+    parameters
+        Tuned settings keyed by model name, checked against the saved models.
+    model_dir
+        Folder containing the tuned pipelines and receiving the blend and its report.
+    weights
+        Relative votes for Random Forest, Gradient Boosting and XGBoost, in that order. The
+        default gives XGBoost half the vote.
+
+    Returns
+    -------
+    A report with member scores, blend scores and per-fold MAE. Validation uses fresh
+    clones. The saved blend contains the original fitted pipelines.
+    """
     weights = normalize_weights(weights)
     pipelines = {}
     for name in BLEND_MODELS:

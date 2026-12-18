@@ -63,6 +63,7 @@ def residual_directory(split_strategy, dataset):
     return get_model_dir("residual_learning", split_strategy, dataset)
 
 
+# Inner folds generate correction targets
 def make_residual_folds(features, split_strategy, n_splits=N_SPLITS, random_state=RANDOM_STATE):
     """Use the outer split strategy again inside the training rows to generate errors."""
     if split_strategy == "chronological":
@@ -91,7 +92,23 @@ def generate_out_of_fold_xgboost_predictions(features, adr, xgboost, folds):
 
 
 def calculate_residuals(features, adr, out_of_fold_predictions):
-    """Return eligible bookings and the amount to add to each first estimate."""
+    """Compute the correction to add to each first estimate.
+
+    Parameters
+    ----------
+    features
+        Bookings in the same order as both price arrays.
+    adr
+        Actual nightly prices.
+    out_of_fold_predictions
+        XGBoost estimates from models that did not train on the corresponding rows. Early
+        chronological rows can lack a prediction.
+
+    Returns
+    -------
+    Features with finite predictions and their signed corrections. An actual rate of 120
+    and a guess of 110 produce a correction of +10.
+    """
     # Chronological CV leaves the earliest booking history without predictions.
     covered = np.isfinite(out_of_fold_predictions)
     if not covered.any():
@@ -112,7 +129,24 @@ def fit_random_forest(features, targets, parameters=None):
 
 
 def train_xgboost_and_residual_targets(features, adr, parameters, split_strategy):
-    """Generate realistic training errors, then refit XGBoost for new bookings."""
+    """Teach the forest from realistic XGBoost mistakes.
+
+    Parameters
+    ----------
+    features
+        Learning rows for the current outer fold or final training split.
+    adr
+        Recorded prices aligned with features.
+    parameters
+        Settings for the first price estimator, XGBoost.
+    split_strategy
+        Strategy for dividing these rows into inner folds.
+
+    Returns
+    -------
+    Four items in order. The XGBoost pipeline refitted on all supplied rows, the inner
+    predictions, the eligible features and the corrections for the forest.
+    """
     xgboost = build_regression_model("XGBoost", parameters)
     inner_folds = make_residual_folds(features, split_strategy)
     out_of_fold_predictions = generate_out_of_fold_xgboost_predictions(features, adr, xgboost, inner_folds)
@@ -124,8 +158,28 @@ def train_xgboost_and_residual_targets(features, adr, parameters, split_strategy
     return final_pipeline, out_of_fold_predictions, residual_features, residual_targets
 
 
+# Outer folds measure performance on unseen bookings
 def prepare_cross_validation_residuals(features, adr, folds, parameters, split_strategy):
-    """Fit XGBoost once per required partition and keep the predictions in memory."""
+    """Cache the first model’s work so each forest trial uses identical examples.
+
+    Parameters
+    ----------
+    features
+        Full training table.
+    adr
+        Training rates aligned with features.
+    folds
+        Outer rounds for checking the combined prediction.
+    parameters
+        Fixed XGBoost settings.
+    split_strategy
+        Strategy used again inside each outer training fold.
+
+    Returns
+    -------
+    One ResidualFold per outer round. It contains inner estimates and correction training
+    data, plus the outer validation features and initial prices.
+    """
     prepared_folds = []
     for number, (train, validation) in enumerate(folds, start=1):
         print(f"Preparing XGBoost predictions for fold {number}/{len(folds)}", flush=True)
@@ -160,6 +214,7 @@ def predict_hybrid_folds(prepared_folds, parameters=None):
     return predictions
 
 
+# Compare standalone prices with corrected prices
 def create_cross_validation_results_table(model_name, scores):
     """Build a table with one row per fold followed by the mean and standard deviation."""
     fold_results = pd.DataFrame(scores)

@@ -1,3 +1,5 @@
+"""Compare Linear Regression and XGBoost with and without principal component analysis."""
+
 import json
 
 import matplotlib.pyplot as plt
