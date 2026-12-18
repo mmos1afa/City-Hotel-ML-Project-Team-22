@@ -26,3 +26,4 @@ __pycache__/
 *.log
 /tmp/
 /temp/
+outputs/classification/final_evaluation/models/
